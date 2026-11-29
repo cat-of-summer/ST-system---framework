@@ -163,6 +163,25 @@ final class Response {
         return $this;
     }
 
+    public function getStatus(): int {
+        return $this->status;
+    }
+
+    /** @return array<string,string> заголовки с нормализованными именами (Content-Type) */
+    public function getHeaders(): array {
+        return $this->headers;
+    }
+
+    /** Тело ответа; null у потока и файла - их отдаёт только send(). */
+    public function getContent() {
+        return $this->content;
+    }
+
+    /** Ответ - поток или файл: тело не читается через getContent(), отправка только send(). */
+    public function isStream(): bool {
+        return is_callable($this->stream_callback) || $this->file_path !== null;
+    }
+
     public function send(): void {
         while (ob_get_level() > 0)
             ob_end_clean();

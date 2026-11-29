@@ -2,6 +2,7 @@
 
 namespace ST_system\Tests\Unit\HTTP;
 
+use ST_system\HTTP\Request;
 use ST_system\HTTP\Route;
 use ST_system\Tests\TestCase;
 
@@ -185,6 +186,33 @@ final class RouteTest extends TestCase {
         $this->assertSame(['email', 'age'], array_keys($body['errors']));
         $this->assertSame(['This field is required'], $body['errors']['email']);
         $this->assertStringContainsString('email.This field is required', $body['message']);
+    }
+
+    public function testResolveReturnsResponseWithoutSending(): void {
+        Route::point('api');
+        Route::get('blocks/{id}', function (Request $r) { echo 'шум'; return ['show' => $r->query('id')]; });
+        Route::delete('blocks/{id}', fn() => null);
+        Route::middleware([[function (Request $r) { throw new \Exception('Нет доступа', 401); }]]);
+        Route::get('secret', fn() => 'secret');
+
+        $level = ob_get_level();
+
+        $ok = Route::resolve('/api/blocks/7', 'GET');
+        $this->assertSame(200, $ok->getStatus());
+        $this->assertSame('{"show":"7"}', $ok->getContent());
+        $this->assertSame($level, ob_get_level());
+
+        $missing = Route::resolve('/api/nowhere', 'GET');
+        $this->assertSame(404, $missing->getStatus());
+        $this->assertSame(['message' => 'Not Found'], json_decode($missing->getContent(), true));
+
+        $wrong = Route::resolve('/api/blocks/7', 'PUT');
+        $this->assertSame(405, $wrong->getStatus());
+        $this->assertSame('GET, HEAD, DELETE', $wrong->getHeaders()['Allow']);
+
+        $denied = Route::resolve('/api/secret', 'GET');
+        $this->assertSame(401, $denied->getStatus());
+        $this->assertSame(['message' => 'Нет доступа'], json_decode($denied->getContent(), true));
     }
 
     public function testMiddlewareCanRejectRequest(): void {

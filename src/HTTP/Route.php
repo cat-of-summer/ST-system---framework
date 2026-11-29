@@ -47,14 +47,39 @@ final class Route {
             while (ob_get_level() > 1) ob_end_clean();
         }
 
-        [$route, $query_params, $allowed] = self::match((string)Request::uri(), (string)Request::method());
+        self::dispatch((string)Request::uri(), (string)Request::method(), true)->send();
+    }
+
+    /**
+     * Диспетчеризация без отправки: ответ маршрута (или ошибки) возвращается, процесс не завершается.
+     * Для встраивания маршрутов в чужой роутер (REST API WordPress и т.п.). Вывод контроллеров и
+     * middleware отбрасывается; 404 - JSON-ответ, а не Access::throw().
+     */
+    public static function resolve(string $uri, string $method): Response {
+        $level = ob_get_level();
+
+        ob_start();
+
+        try {
+            return self::dispatch($uri, $method, false);
+        } finally {
+            while (ob_get_level() > $level) ob_end_clean();
+        }
+    }
+
+    private static function dispatch(string $uri, string $method, bool $native): Response {
+        [$route, $query_params, $allowed] = self::match($uri, $method);
 
         try {
             if (!$route && $allowed)
-                Response::status(405)->header('Allow', implode(', ', $allowed))->send();
+                return Response::status(405)->header('Allow', implode(', ', $allowed));
 
-            if (!$route)
-                Access::throw(404);
+            if (!$route) {
+                if ($native)
+                    Access::throw(404);
+
+                return Response::json(['message' => 'Not Found'], 404);
+            }
 
             try {
                 $request_class = $route->request;
@@ -108,15 +133,14 @@ final class Route {
             }
             
         } catch (\Throwable $th) {
-            ob_clean();
-            self::errorResponse($th, 403)->send();
+            return self::errorResponse($th, 403);
         }
 
         try {
             $response = call_user_func_array(
                 is_array($route->controller)
                     ? [new $route->controller[0], $route->controller[1]]
-                    : $route->controller, 
+                    : $route->controller,
                 [$request]
             );
 
@@ -125,10 +149,9 @@ final class Route {
 
         } catch (\Throwable $th) {
             $response = self::errorResponse($th, 500);
-        } finally {
-            ob_clean();
-            $response->send();
         }
+
+        return $response;
     }
 
     /**

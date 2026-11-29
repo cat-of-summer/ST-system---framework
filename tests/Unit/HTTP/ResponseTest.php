@@ -79,6 +79,19 @@ final class ResponseTest extends TestCase {
         Response::file('/no/such/file');
     }
 
+    public function testGetters(): void {
+        $response = Response::json(['ok' => true], 201)->header('x-id', '7');
+
+        $this->assertSame(201, $response->getStatus());
+        $this->assertSame(['Content-Type' => 'application/json; charset=UTF-8', 'X-Id' => '7'], $response->getHeaders());
+        $this->assertSame('{"ok":true}', $response->getContent());
+        $this->assertFalse($response->isStream());
+
+        $this->assertTrue(Response::stream(fn() => null)->isStream());
+        $this->assertTrue(Response::file($this->writeFile($this->tmpDir().'/a.txt', 'a'))->isStream());
+        $this->assertNull(Response::stream(fn() => null)->getContent());
+    }
+
     public function testStreamDownload(): void {
         $state = self::state(Response::stream_download(fn() => null, 'a.csv', 202));
 
