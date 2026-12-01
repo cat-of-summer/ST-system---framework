@@ -384,7 +384,7 @@ class ImageMime extends Mime {
 
         $convert_config = (isset($config['extension']) || isset($config['quality']))
             ? array_merge(
-                ['extension' => $instance->getExtension()],
+                ['extension' => mb_strtolower($instance->getExtension())],
                 static::config('convert.config'),
                 $config
             )
@@ -395,7 +395,7 @@ class ImageMime extends Mime {
 
         $quality = $convert_config['quality'];
         $old_file = $instance->getPathname();
-        $old_extension = $instance->getExtension();
+        $old_extension = mb_strtolower($instance->getExtension());
         $new_extension = $convert_config['extension'] ?? $old_extension;
         $prefix = '';
         
