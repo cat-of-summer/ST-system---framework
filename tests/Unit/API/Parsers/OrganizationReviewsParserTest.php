@@ -58,6 +58,53 @@ final class OrganizationReviewsParserTest extends TestCase {
         $this->assertCount(6, $result['reviews']);
     }
 
+    public function testStopWhenStopsRelevancePages(): void {
+        $seen   = [];
+        $result = OrganizationReviewsParser::create()
+            ->stopWhen(function (array $reviews, int $page) use (&$seen) {
+                $seen[] = $page;
+                return in_array('r2-1', array_column($reviews, 'id'), true);
+            })
+            ->fetch(['organization_id' => '100']);
+
+        $this->assertSame([1, 2], $seen);
+        $this->assertSame(['total' => 3, 'loaded' => [1, 2]], $result['pages']);
+        $this->assertCount(4, $result['reviews']);
+    }
+
+    public function testStopWhenOnHtmlPageSkipsRequests(): void {
+        $result = OrganizationReviewsParser::create()
+            ->stopWhen(fn(array $reviews, int $page) => true)
+            ->fetch(['organization_id' => '100']);
+
+        $this->assertSame('state', $result['source']);
+        $this->assertSame([1], $result['pages']['loaded']);
+    }
+
+    public function testStopWhenWithByTimeThroughApi(): void {
+        $result = OrganizationReviewsParser::create()
+            ->stopWhen(fn(array $reviews, int $page) => $page === 1)
+            ->fetch(['organization_id' => '100', 'ranking' => 'by_time']);
+
+        $this->assertSame('api', $result['source']);
+        $this->assertSame([1], $result['pages']['loaded']);
+        $this->assertSame(['r1-1', 'r1-2'], array_column($result['relevant'], 'id'));
+    }
+
+    public function testSsrFallbackForByTimeIgnoresStopWhen(): void {
+        OrganizationReviewsParser::setConfig(['api' => false]);
+
+        $result = OrganizationReviewsParser::create()
+            ->stopWhen(fn(array $reviews, int $page) => true)
+            ->fetch(['organization_id' => '100', 'ranking' => 'by_time']);
+
+        $this->assertSame([1, 2, 3], $result['pages']['loaded']);
+        $dates = array_column($result['reviews'], 'date');
+        $sorted = $dates;
+        rsort($sorted);
+        $this->assertSame($sorted, $dates);
+    }
+
     public function testOrganizationWithoutReviews(): void {
         $result = OrganizationReviewsParser::create()->fetch(['organization_id' => '400']);
 

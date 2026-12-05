@@ -13,6 +13,19 @@ final class OrganizationReviewsParser extends DefaultParser {
     /** Признаки страницы капчи: адрес /showcaptcha, форма /checkcaptcha, разметка SmartCaptcha. */
     private const CAPTCHA_PATTERN = '~/(?:show|check)captcha|CheckboxCaptcha|AdvancedCaptcha~i';
 
+    /** @var callable|null fn(array $pageReviews, int $page): bool - true останавливает загрузку следующих страниц */
+    private $stopWhen = null;
+
+    /**
+     * Условие остановки сбора страниц: вызывается после каждой загруженной страницы по порядку.
+     * Нужно для дозагрузки только нового: сортировка by_time и остановка на уже известном отзыве.
+     * Действует на последующие fetch(), null снимает.
+     */
+    public function stopWhen(?callable $fn): self {
+        $this->stopWhen = $fn;
+        return $this;
+    }
+
     protected static function getDefaultConfig(): array {
         return array_merge(parent::getDefaultConfig(), [
             'delay'           => 3000,
@@ -219,25 +232,35 @@ final class OrganizationReviewsParser extends DefaultParser {
         $last   = $limit > 0 ? min($total, $limit) : $total;
         $wanted = $explicitPage ? [$page] : range(1, $last);
 
-        $byPage = [];
-        $source = $firstSource;
+        $byPage    = [];
+        $source    = $firstSource;
+        $relevance = $ranking === self::RANKINGS[0];
+        $stop      = $this->stopWhen;
+
+        // Страница из HTML уже в порядке by_relevance_org: остановка на ней - до любых запросов
+        if ($relevance && $stop && in_array($page, $wanted, true) && $stop($firstReviews, $page))
+            $wanted = [$page];
 
         // 1. API с токеном: страницы, которых нет в загруженном HTML, и любая нестандартная сортировка
-        $needApi = $ranking !== self::RANKINGS[0] ? $wanted : array_diff($wanted, [$page]);
+        $needApi = $relevance ? array_values(array_diff($wanted, [$page])) : $wanted;
+        $apiOk   = false;
         if ($needApi && static::config('api') && $state && $state['csrf'] && $state['session'] && $state['req']
             && preg_match('/(^|;\s*)i=/', $cookie)) {
+            $apiOk = true;
             foreach ($needApi as $p) {
                 if ($byPage) usleep((int)static::config('delay') * 1000);
                 $apiReviews = $this->callApi($state, $cookie, $input['url'], $orgId, $p, $ranking);
-                if ($apiReviews === null) { $byPage = []; break; }
+                if ($apiReviews === null) { $byPage = []; $apiOk = false; break; }
                 $byPage[$p] = $apiReviews;
+                if ($stop && $stop($apiReviews, $p)) break;
             }
-            if ($byPage) $source = 'api';
+            if ($apiOk) $source = 'api';
         }
 
-        // 2. Запасной путь: SSR-страницы ?page=N (state-view, а при его отсутствии - DOM)
+        // 2. Запасной путь: SSR-страницы ?page=N (state-view, а при его отсутствии - DOM). Они всегда в
+        // порядке by_relevance_org: для другой сортировки остановка невозможна, порядок выставляется локально
         $sorted = false;
-        if (count($byPage) !== count($needApi) || !$needApi) {
+        if (!$apiOk) {
             $byPage = [];
             foreach ($wanted as $p) {
                 if ($p === $page) {
@@ -248,9 +271,10 @@ final class OrganizationReviewsParser extends DefaultParser {
                 $loaded = $this->loadSsrPage($orgId, $p);
                 $byPage[$p] = $loaded[0];
                 if ($loaded[1] === 'dom') $source = 'dom';
+                if ($relevance && $stop && $stop($loaded[0], $p)) break;
             }
-            $sorted = $ranking !== self::RANKINGS[0];
-        } elseif ($ranking === self::RANKINGS[0] && in_array($page, $wanted, true)) {
+            $sorted = !$relevance;
+        } elseif ($relevance && in_array($page, $wanted, true)) {
             $byPage[$page] = $firstReviews;
         }
 
@@ -266,6 +290,7 @@ final class OrganizationReviewsParser extends DefaultParser {
             'pages'        => ['total' => $total, 'loaded' => array_keys($byPage)],
             'source'       => $source,
             'reviews'      => $reviews,
+            'relevant'     => $firstReviews,
         ];
     }
 

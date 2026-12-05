@@ -42,10 +42,31 @@
         'likes', 'dislikes', 'pinned',
         'photos'   => [['id', 'url']],
     ], ...],
+    'relevant'     => [...],   // отзывы HTML-страницы `page` в порядке by_relevance_org (до 50), при любой сортировке
 ]
 ```
 
 `date` - время последнего изменения отзыва (`updatedTime`). `author.avatar` - `null`, если аватара нет. Доля положительных отзывов аспекта, как её показывает Яндекс ("Персонал · 95%"), - `positive / (positive + negative)`.
+
+## Только новое: stopWhen
+
+`stopWhen(?callable $fn): self` - условие остановки: `$fn(array $pageReviews, int $page): bool` вызывается после каждой загруженной страницы по порядку, `true` - следующие страницы не загружаются (`pages.loaded` покажет, какие загружены). Действует на последующие `fetch()`, `null` снимает.
+
+Остановка работает в порядке by_relevance_org (страницы HTML и API) и для других сортировок через JSON API. Запасные страницы `?page=N` всегда в порядке by_relevance_org, поэтому при другой сортировке без API условие не вызывается: загружаются все страницы (до `max_pages`) и сортируются локально.
+
+Дозагрузка новых отзывов - сортировка `by_time` и остановка на первом уже известном отзыве с той же датой (`date` - время последнего изменения, правленый отзыв поднимается наверх). Обычно это два запроса: HTML первой страницы (сводка, аспекты, `relevant`) и одна страница API:
+
+```php
+$known = ['bTz2Ora-OrdmLMdIYy7ZuQJ7fI1OQ0' => '2026-08-07T12:26:29.639Z']; // id => date из своей базы
+
+$fresh = OrganizationReviewsParser::create()
+    ->stopWhen(function (array $reviews) use ($known) {
+        foreach ($reviews as $r)
+            if (isset($known[$r['id']]) && $known[$r['id']] === $r['date']) return true;
+        return false;
+    })
+    ->fetch(['organization_id' => '190490996536', 'ranking' => 'by_time']);
+```
 
 ## Ошибки
 
