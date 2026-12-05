@@ -10,5 +10,6 @@
 - [StubServer.php](StubServer.php.md)
 - [mcp-app.php](mcp-app.php.md)
 - [stub-router.php](stub-router.php.md)
+- [yandex-maps-router.php](yandex-maps-router.php.md)
 
 <!-- DOCGEN:END -->
