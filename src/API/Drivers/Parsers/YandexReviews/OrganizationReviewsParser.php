@@ -10,10 +10,18 @@ final class OrganizationReviewsParser extends DefaultParser {
     private const RANKINGS = ['by_relevance_org', 'by_time', 'by_rating_asc', 'by_rating_desc'];
     private const PAGE_SIZE = 50;
 
+    /** Признаки страницы капчи: адрес /showcaptcha, форма /checkcaptcha, разметка SmartCaptcha. */
+    private const CAPTCHA_PATTERN = '~/(?:show|check)captcha|CheckboxCaptcha|AdvancedCaptcha~i';
+
     protected static function getDefaultConfig(): array {
         return array_merge(parent::getDefaultConfig(), [
-            'delay' => 3000,
-            'api'   => true,
+            'delay'           => 3000,
+            'api'             => true,
+            'base_url'        => 'https://yandex.ru',
+            'max_pages'       => 0,
+            'timeout'         => 15.0,
+            'connect_timeout' => 5.0,
+            'http_cache'      => false,
         ]);
     }
 
@@ -27,16 +35,15 @@ final class OrganizationReviewsParser extends DefaultParser {
             $cookies = [];
 
             if (!is_array($input) || $input === [] || \ST_system\Main::arrayIsList($input))
-                throw new \InvalidArgumentException("YandexReviews: fetch() принимает ассоциативный массив ['slug' => ..., 'organization_id' => ...]");
+                throw new \InvalidArgumentException("YandexReviews: fetch() принимает ассоциативный массив ['organization_id' => ...]");
 
-            foreach (['slug', 'organization_id'] as $key)
-                if (!isset($input[$key]) || !is_scalar($input[$key]) || $input[$key] === '')
-                    throw new \InvalidArgumentException("YandexReviews: '{$key}' обязателен и должен быть скалярным значением");
+            if (!isset($input['organization_id']) || !is_scalar($input['organization_id']) || $input['organization_id'] === '')
+                throw new \InvalidArgumentException("YandexReviews: 'organization_id' обязателен и должен быть скалярным значением");
 
             if (!preg_match('/^\d+$/', (string)$input['organization_id']))
                 throw new \InvalidArgumentException("YandexReviews: 'organization_id' должен состоять из цифр");
 
-            if (!preg_match('/^[^\/?#\s]+$/u', (string)$input['slug']))
+            if (isset($input['slug']) && (!is_scalar($input['slug']) || !preg_match('/^[^\/?#\s]+$/u', (string)$input['slug'])))
                 throw new \InvalidArgumentException("YandexReviews: некорректный 'slug'");
 
             if (isset($input['ranking']) && !in_array($input['ranking'], self::RANKINGS, true))
@@ -54,6 +61,7 @@ final class OrganizationReviewsParser extends DefaultParser {
         });
 
         $this->on('after_response', function(&$data, &$response) use (&$cookies) {
+            self::assertPage($response, $data['url']);
             $cookies[$data['url']] = self::cookieHeader((array)($response['headers']['set-cookie'] ?? []));
         });
 
@@ -66,8 +74,9 @@ final class OrganizationReviewsParser extends DefaultParser {
         });
     }
 
+    /** Slug организации в адресе не нужен: Яндекс отдаёт ту же страницу по одному id. */
     protected function getTemplate(): string {
-        return 'https://yandex.ru/maps/org/{slug}/{organization_id}/reviews/?page={page}';
+        return self::baseUrl() . '/maps/org/{organization_id}/reviews/?page={page}';
     }
 
     protected function getSchema(): array {
@@ -122,6 +131,35 @@ final class OrganizationReviewsParser extends DefaultParser {
         ];
     }
 
+    private static function baseUrl(): string {
+        return rtrim((string)static::config('base_url'), '/');
+    }
+
+    /**
+     * Ответ страницы - это страница организации, а не капча и не ошибка. Капчу Яндекс отдаёт со
+     * статусом 200 (после редиректа на /showcaptcha), поэтому статуса недостаточно.
+     */
+    private static function assertPage(array $response, string $url): void {
+        $status    = (int)($response['status'] ?? 0);
+        $effective = (string)($response['effective_url'] ?? $url);
+        $body      = $response['body'] ?? null;
+
+        if (preg_match(self::CAPTCHA_PATTERN, $effective) || (is_string($body) && preg_match(self::CAPTCHA_PATTERN, $body)))
+            throw new \RuntimeException("YandexReviews: Яндекс показал капчу вместо '{$url}' - запросы с этого адреса временно ограничены");
+
+        if ($status === 429)
+            throw new \RuntimeException("YandexReviews: Яндекс ограничил частоту запросов (HTTP 429) на '{$url}'");
+
+        if ($status >= 400)
+            throw new \RuntimeException("YandexReviews: '{$url}' ответил HTTP {$status}");
+    }
+
+    /** Ни state-view, ни microdata: страница не та (вёрстка изменилась или подменена). */
+    private static function assertHasData(array $data, string $url): void {
+        if (($data['state'] ?? null) === null && empty($data['dom']))
+            throw new \RuntimeException("YandexReviews: на странице '{$url}' нет данных отзывов - вёрстка Яндекса изменилась или ответ подменён");
+    }
+
     /** Загрузчик DOM кодирует не-ASCII числовыми сущностями, а внутри <script> они не раскрываются. */
     private static function decodeEntities(string $s): string {
         return preg_replace_callback('/&#(\d+);/', fn($m) => mb_chr((int)$m[1], 'UTF-8'), $s);
@@ -150,21 +188,36 @@ final class OrganizationReviewsParser extends DefaultParser {
             'params'  => $results['params']  ?? [],
             'reviews' => $results['reviews'] ?? [],
             'tags'    => $results['tags']    ?? [],
-            'aspects' => $results['aspects'] ?? [],
+            'aspects' => array_map([self::class, 'normalizeAspect'], array_values(array_filter((array)($results['aspects'] ?? []), 'is_array'))),
+        ];
+    }
+
+    /** Аспект без фото и служебных полей. Доля положительных на Яндексе - positive / (positive + negative). */
+    private static function normalizeAspect(array $a): array {
+        return [
+            'text'     => isset($a['text']) ? (string)$a['text'] : null,
+            'count'    => (int)($a['count'] ?? 0),
+            'positive' => (int)($a['positive'] ?? 0),
+            'neutral'  => (int)($a['neutral'] ?? 0),
+            'negative' => (int)($a['negative'] ?? 0),
         ];
     }
 
     private function assemble(array $input, array $data, string $cookie, bool $explicitPage): array {
-        $slug    = (string)$input['slug'];
+        $slug    = isset($input['slug']) ? (string)$input['slug'] : null;
         $orgId   = (string)$input['organization_id'];
         $page    = (int)$input['page'];
         $ranking = (string)$input['ranking'];
         $state   = $data['state'] ?? null;
 
+        self::assertHasData($data, (string)$input['url']);
+
         [$firstReviews, $firstSource] = self::pageReviews($data);
 
         $total  = max(1, (int)($state['params']['totalPages'] ?? 1));
-        $wanted = $explicitPage ? [$page] : range(1, $total);
+        $limit  = (int)static::config('max_pages');
+        $last   = $limit > 0 ? min($total, $limit) : $total;
+        $wanted = $explicitPage ? [$page] : range(1, $last);
 
         $byPage = [];
         $source = $firstSource;
@@ -192,7 +245,7 @@ final class OrganizationReviewsParser extends DefaultParser {
                     continue;
                 }
                 usleep((int)static::config('delay') * 1000);
-                $loaded = $this->loadSsrPage($slug, $orgId, $p);
+                $loaded = $this->loadSsrPage($orgId, $p);
                 $byPage[$p] = $loaded[0];
                 if ($loaded[1] === 'dom') $source = 'dom';
             }
@@ -222,7 +275,8 @@ final class OrganizationReviewsParser extends DefaultParser {
         if ($raw)
             return [array_map([self::class, 'normalizeJson'], $raw), 'state'];
 
-        return [array_map([self::class, 'normalizeDom'], $data['dom'] ?? []), 'dom'];
+        // state-view есть, но отзывов нет (организация без отзывов) - источник всё равно state
+        return [array_map([self::class, 'normalizeDom'], $data['dom'] ?? []), isset($data['state']) ? 'state' : 'dom'];
     }
 
     private static function normalizeJson(array $r): array {
@@ -233,7 +287,7 @@ final class OrganizationReviewsParser extends DefaultParser {
             'author' => [
                 'name'   => $r['author']['name'] ?? null,
                 'id'     => $r['author']['publicId'] ?? null,
-                'avatar' => isset($r['author']['avatarUrl']) ? str_replace('{size}', 'islands-200', $r['author']['avatarUrl']) : null,
+                'avatar' => !empty($r['author']['avatarUrl']) ? str_replace('{size}', 'islands-200', $r['author']['avatarUrl']) : null,
                 'level'  => $r['author']['professionLevel'] ?? null,
             ],
             'rating'   => isset($r['rating']) ? (float)$r['rating'] : null,
@@ -302,19 +356,22 @@ final class OrganizationReviewsParser extends DefaultParser {
         return (string)$h;
     }
 
+    /** Ответ с телом или null, если запрос не дошёл (сеть, таймаут). Статус проверяет вызывающий. */
     private function httpGet(string $url, array $headers): ?array {
         try {
             $res = WebClient::create($url, [
-                'verify'           => true,
+                'verify'           => stripos($url, 'https://') === 0,
                 'headers'          => $headers,
                 'follow_redirects' => true,
                 'exception'        => false,
+                'timeout'          => (float)static::config('timeout'),
+                'connect_timeout'  => (float)static::config('connect_timeout'),
             ])->send()[0] ?? null;
         } catch (\Throwable $e) {
             return null;
         }
 
-        if (!$res || ($res['errno'] ?? 0) !== 0 || ($res['status'] ?? 0) >= 400 || !is_string($res['body'] ?? null))
+        if (!$res || ($res['errno'] ?? 0) !== 0 || !is_string($res['body'] ?? null))
             return null;
 
         return $res;
@@ -346,27 +403,36 @@ final class OrganizationReviewsParser extends DefaultParser {
             'cookie'           => $cookie,
         ]);
 
-        $url = 'https://yandex.ru/maps/api/business/fetchReviews?' . $qs . '&s=' . self::sign($qs);
+        $url = self::baseUrl() . '/maps/api/business/fetchReviews?' . $qs . '&s=' . self::sign($qs);
 
         $raw = null;
         for ($attempt = 0; $attempt < 2 && !is_array($raw); $attempt++) {
             if ($attempt) usleep((int)static::config('delay') * 1000);
             $res = $this->httpGet($url, $headers);
-            $raw = $res ? (json_decode($res['body'], true)['data']['reviews'] ?? null) : null;
+            $ok  = $res && ($res['status'] ?? 0) < 400;
+            $raw = $ok ? (json_decode($res['body'], true)['data']['reviews'] ?? null) : null;
         }
 
         return is_array($raw) ? array_map([self::class, 'normalizeJson'], $raw) : null;
     }
 
     /** @return array{0: array, 1: string} */
-    private function loadSsrPage(string $slug, string $orgId, int $page): array {
-        $url = str_replace(['{slug}', '{organization_id}', '{page}'], [rawurlencode($slug), $orgId, $page], $this->getTemplate());
+    private function loadSsrPage(string $orgId, int $page): array {
+        $url = str_replace(['{organization_id}', '{page}'], [$orgId, $page], $this->getTemplate());
         $res = $this->httpGet($url, (array)static::config('headers'));
+
+        if (!$res)
+            throw new \RuntimeException("YandexReviews: не удалось загрузить '{$url}' (сеть или таймаут)");
+
+        self::assertPage($res, $url);
 
         $resource = $res['data'] ?? null;
         if (!$resource)
-            throw new \RuntimeException("YandexReviews: не удалось загрузить '{$url}'");
+            throw new \RuntimeException("YandexReviews: '{$url}' вернул пустой ответ");
 
-        return self::pageReviews($resource->extract($this->getSchema(), ['url' => $url]));
+        $data = $resource->extract($this->getSchema(), ['url' => $url]);
+        self::assertHasData($data, $url);
+
+        return self::pageReviews($data);
     }
 }

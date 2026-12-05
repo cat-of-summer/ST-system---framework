@@ -47,6 +47,9 @@ class DefaultParser extends IntegrationDriver {
             'delay'            => 1000,
             'batch'            => 1,
             'requeue'          => 3,
+            'timeout'          => 30.0,
+            'connect_timeout'  => 10.0,
+            'http_cache'       => true,
         ];
     }
 
@@ -129,8 +132,10 @@ class DefaultParser extends IntegrationDriver {
             'follow_redirects' => (bool)static::config('follow_redirects'),
             'exception'        => false,
             'requeue'          => (int)static::config('requeue'),
+            'timeout'          => (float)static::config('timeout'),
+            'connect_timeout'  => (float)static::config('connect_timeout'),
             'cache'            => [
-                'use'    => true,
+                'use'    => (bool)static::config('http_cache'),
                 'ttl'    => (int)CacheManager::config('default.ttl'),
                 'dir'    => Main::gluePath([CacheManager::config('default.dir'), Main::basename(static::class)]),
                 'driver' => 'filesystem',

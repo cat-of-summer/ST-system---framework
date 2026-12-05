@@ -2,7 +2,7 @@
 # OrganizationReviewsParser.php
 <!-- DOCGEN:END -->
 
-`final class OrganizationReviewsParser extends DefaultParser` (`namespace ST_system\API\Drivers\Parsers\YandexReviews`) - парсер отзывов об организации на **Яндекс Картах** (`https://yandex.ru/maps/org/{slug}/{organization_id}/reviews/?page={page}`). Наследует конвейер `DefaultParser`, задаёт шаблон URL, схему и сборку результата.
+`final class OrganizationReviewsParser extends DefaultParser` (`namespace ST_system\API\Drivers\Parsers\YandexReviews`) - парсер отзывов об организации на **Яндекс Картах** (`https://yandex.ru/maps/org/{organization_id}/reviews/?page={page}`). Наследует конвейер `DefaultParser`, задаёт шаблон URL, схему и сборку результата.
 
 ## Вход
 
@@ -10,9 +10,9 @@
 
 | Ключ | Обязателен | Описание |
 |------|------------|----------|
-| `slug` | да | Транслит-имя организации в URL (`topgan`) |
 | `organization_id` | да | Числовой id организации (`102574933749`) |
-| `page` | нет | Номер страницы (по 50 отзывов). Без него собираются все страницы |
+| `slug` | нет | Транслит-имя организации (`topgan`). В URL не участвует: Яндекс отдаёт страницу по одному id. `organization.slug` результата берётся из `state-view` |
+| `page` | нет | Номер страницы (по 50 отзывов). Без него собираются все страницы, но не больше `max_pages` |
 | `ranking` | нет | `by_relevance_org` (по умолчанию), `by_time`, `by_rating_asc`, `by_rating_desc` |
 
 Параметры страницы `ll` и `z` (центр и масштаб карты, их добавляет редирект Яндекса) на данные не влияют и не нужны. Некорректный вход даёт `\InvalidArgumentException`.
@@ -30,10 +30,10 @@
 ```php
 [
     'organization' => ['id', 'slug', 'title', 'address', 'rating', 'rating_count', 'reviews_count'],
-    'aspects'      => [['text', 'count', 'positive', 'negative'], ...],
+    'aspects'      => [['text', 'count', 'positive', 'neutral', 'negative'], ...],
     'tags'         => [...],
     'ranking'      => 'by_relevance_org',
-    'pages'        => ['total' => 2, 'loaded' => [1, 2]],
+    'pages'        => ['total' => 9, 'loaded' => [1, 2]],   // total - сколько страниц у Яндекса, loaded - загруженные (max_pages)
     'source'       => 'api',   // api | state | dom
     'reviews'      => [[
         'id', 'rating', 'date' /* ISO 8601, UTC */, 'text',
@@ -45,7 +45,18 @@
 ]
 ```
 
-`date` - время последнего изменения отзыва (`updatedTime`).
+`date` - время последнего изменения отзыва (`updatedTime`). `author.avatar` - `null`, если аватара нет. Доля положительных отзывов аспекта, как её показывает Яндекс ("Персонал · 95%"), - `positive / (positive + negative)`.
+
+## Ошибки
+
+Парсер не возвращает пустой результат вместо ошибки - он бросает `\RuntimeException`:
+
+- **капча** - редирект на `/showcaptcha` или форма SmartCaptcha в ответе (Яндекс отдаёт её со статусом 200): "Яндекс показал капчу...";
+- **HTTP 429** - "Яндекс ограничил частоту запросов (HTTP 429)"; любой другой статус >= 400 - "ответил HTTP N";
+- **страница без данных** - ни `state-view`, ни microdata отзывов: "нет данных отзывов";
+- **сеть или таймаут** при докачке страницы через `?page=N`.
+
+Ошибка JSON API ошибкой не считается: парсер переходит на страницы `?page=N`. Организация без отзывов - не ошибка (`reviews` пустой, `source` = `state`).
 
 ## Конфиг
 
@@ -53,6 +64,11 @@
 |------|--------------|----------|
 | `delay` | `3000` | Пауза между запросами, мс |
 | `api` | `true` | `false` отключает JSON API: данные берутся только из HTML страниц |
+| `max_pages` | `0` | Сколько страниц собирать без `page`; `0` - все |
+| `timeout` | `15.0` | Таймаут запроса, с |
+| `connect_timeout` | `5.0` | Таймаут соединения, с |
+| `http_cache` | `false` | Кэш HTTP `DefaultParser` выключен: токены и cookie первой страницы должны быть свежими |
+| `base_url` | `https://yandex.ru` | Адрес Яндекса (подмена в тестах) |
 
 Остальные ключи - как у `DefaultParser`. Конфиг задаётся до первого использования класса: `OrganizationReviewsParser::setConfig(['api' => false])`.
 
@@ -63,9 +79,9 @@ use ST_system\API\Drivers\Parsers\YandexReviews\OrganizationReviewsParser;
 
 $parser = OrganizationReviewsParser::create();
 
-$all    = $parser->fetch(['slug' => 'topgan', 'organization_id' => '102574933749']);
-$newest = $parser->fetch(['slug' => 'topgan', 'organization_id' => '102574933749', 'ranking' => 'by_time']);
-$page2  = $parser->fetch(['slug' => 'topgan', 'organization_id' => '102574933749', 'page' => 2]);
+$all    = $parser->fetch(['organization_id' => '102574933749']);
+$newest = $parser->fetch(['organization_id' => '102574933749', 'ranking' => 'by_time']);
+$page2  = $parser->fetch(['organization_id' => '102574933749', 'page' => 2]);
 
 // $all['organization']['reviews_count'], $all['reviews'][0]['reply']['text']
 ```
