@@ -57,6 +57,31 @@ final class CssMimeTest extends TestCase {
         ];
     }
 
+    public function testLinksFromUrlAndImport(): void {
+        $css = <<<'CSS'
+@import "reset.css";
+@import url('fonts/fonts.css');
+/* .old { background: url(old.png) } */
+.a { background: url(../img/a.png) no-repeat, url( "img/b.svg#icon" ) }
+@font-face { src: url(data:font/woff2;base64,AA==) format("woff2"), url('//cdn.example.net/f.woff2') }
+.b { background: url(../img/a.png) }
+.c { background: url() }
+CSS;
+
+        $links = \ST_system\Storage\Resource::make(['body' => $css, 'mime' => 'text/css'])->links('https://shop.example.sk/css/site.css');
+
+        $this->assertSame([
+            'https://shop.example.sk/css/fonts/fonts.css',
+            'https://shop.example.sk/img/a.png',
+            'https://shop.example.sk/css/img/b.svg#icon',
+            'https://cdn.example.net/f.woff2',
+            'https://shop.example.sk/css/reset.css',
+        ], array_column($links, 'url'));
+        $this->assertSame(['url', 'url', 'url', 'url', 'import'], array_column($links, 'attr'));
+        $this->assertSame('../img/a.png', $links[1]['raw']);
+        $this->assertSame(['asset'], array_values(array_unique(array_column($links, 'kind'))));
+    }
+
     public function testMinifiedFileIsCachedByMtime(): void {
         $dir  = $this->tmpDir('css');
         $file = $this->writeFile("{$dir}/style.css", ".a { color : red ; }");

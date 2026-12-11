@@ -32,6 +32,9 @@ final class WebClient {
             'method'           => 'GET',
             'exception'        => true,
             'requeue'          => 0,
+            'sink'             => '',
+            'sink_limit'       => 0,
+            'resolve'          => [],
             'cache' => [
                 'use'    => false,
                 'ttl'    => CacheManager::config('default.ttl'),
@@ -103,6 +106,9 @@ final class WebClient {
             'method'           => ['string|uppercase|@method', Rule::in(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])],
             'exception'        => 'bool|@exception',
             'requeue'          => 'int|@requeue',
+            'sink'             => 'string|@sink',
+            'sink_limit'       => 'int|min:0|@sink_limit',
+            'resolve'          => 'array|@resolve',
             'cache.use'        => 'bool|@cache.use',
             'cache.ttl'        => 'int|@cache.ttl',
             'cache.dir'        => 'string|@cache.dir',
@@ -402,6 +408,8 @@ final class WebClient {
             'multipart'     => $multipart,
             'response_type' => (string)$this->config['response_type'],
             'params'        => $params,
+            'sink'          => (string)$this->config['sink'],
+            'sink_limit'    => (int)$this->config['sink_limit'],
         ];
     }
 
@@ -485,6 +493,11 @@ final class WebClient {
             foreach ($active as $entry) {
                 curl_multi_remove_handle($mh, $entry['ch']);
                 if (PHP_VERSION_ID < 80000) curl_close($entry['ch']);
+                // Недописанный файл sink прерванного конвейера не остаётся открытым
+                if (($entry['state']->handle ?? null) !== null) {
+                    fclose($entry['state']->handle);
+                    @unlink($entry['state']->sink);
+                }
             }
             curl_multi_close($mh);
         }
@@ -495,6 +508,13 @@ final class WebClient {
         $state->status  = 0;
         $state->aborted = false;
         $state->url     = (string)$spec['url'];
+        $state->sink    = (string)($spec['sink'] ?? '');
+        $state->limit   = (int)($spec['sink_limit'] ?? 0);
+        $state->handle  = null;
+        $state->written = 0;
+        $state->exceeded = false;
+        $state->sinkError = '';
+        $state->opened  = false;
 
         $follow    = (bool)$this->config['follow_redirects'];
         $verify    = (bool)$this->config['verify'];
@@ -510,6 +530,33 @@ final class WebClient {
             CURLOPT_SSL_VERIFYPEER => $verify,
             CURLOPT_SSL_VERIFYHOST => $verify ? 2 : 0,
         ];
+
+        if ($resolve = self::resolveEntries((array)$this->config['resolve'], $url))
+            $opts[CURLOPT_RESOLVE] = $resolve;
+
+        // Тело - в файл по мере прихода: в памяти не держится. Лимит обрывает передачу
+        if ($state->sink !== '') {
+            $opts[CURLOPT_WRITEFUNCTION] = static function($c, $data) use ($state) {
+                $len = strlen($data);
+
+                if ($state->limit > 0 && $state->written + $len > $state->limit) {
+                    $state->exceeded = true;
+                    return 0;
+                }
+
+                if ($state->handle === null && !self::openSink($state))
+                    return 0;
+
+                $written = fwrite($state->handle, $data);
+                if ($written === false || $written !== $len) {
+                    $state->sinkError = "запись в '{$state->sink}' не удалась";
+                    return 0;
+                }
+
+                $state->written += $len;
+                return $len;
+            };
+        }
 
         $timeout  = (float)$this->config['timeout'];
         $ctimeout = (float)$this->config['connect_timeout'];
@@ -542,11 +589,24 @@ final class WebClient {
                     $state->aborted = true;
                     return 0;
                 }
+
+                // Content-Length больше лимита: тело и не начинает скачиваться
+                if (!$isRedirect && $state->sink !== '' && $state->limit > 0
+                        && isset($state->headers['content-length']) && (int)$state->headers['content-length'] > $state->limit) {
+                    $state->exceeded = true;
+                    return 0;
+                }
                 return $len;
             }
 
             if (stripos($trim, 'http/') === 0) {
                 $state->headers = [];
+                // Новый ответ (после редиректа или 100 Continue): тело прежнего в файле не нужно
+                if ($state->handle !== null) {
+                    ftruncate($state->handle, 0);
+                    rewind($state->handle);
+                    $state->written = 0;
+                }
                 if (preg_match('#^HTTP/\S+\s+(\d{3})#i', $trim, $m)) $state->status = (int)$m[1];
                 return $len;
             }
@@ -572,19 +632,100 @@ final class WebClient {
         $errno   = curl_errno($ch);
         $info    = curl_getinfo($ch);
         $aborted = $state->aborted;
+        $error   = ($errno !== 0 && !$aborted) ? curl_error($ch) : '';
+        $sink    = (string)($state->sink ?? '');
+        $file    = null;
+
+        if ($sink !== '') {
+            if ($state->handle !== null) fclose($state->handle);
+            $state->handle = null;
+
+            if ($state->exceeded) {
+                $errno = $errno ?: 23;
+                $error = "тело ответа больше sink_limit ({$state->limit} байт)";
+            } elseif ($state->sinkError !== '') {
+                $error = $state->sinkError;
+            }
+
+            // Пустое тело - пустой файл: у успешного ответа всегда есть что прочитать
+            if ($errno === 0 && !$aborted && $spec['method'] !== 'HEAD' && empty($state->opened)) {
+                if (self::openSink($state)) {
+                    fclose($state->handle);
+                    $state->handle = null;
+                } else {
+                    $errno = 23;
+                    $error = $state->sinkError;
+                }
+            }
+
+            if ($errno !== 0 || $aborted || $spec['method'] === 'HEAD') {
+                // Удаляется только то, что начал писать этот запрос
+                if (!empty($state->opened) && is_file($sink)) @unlink($sink);
+            } else {
+                $file = $sink;
+            }
+        }
 
         return [
             'status'        => (int)($info['http_code'] ?? $state->status),
             'headers'       => $state->headers,
-            'body'          => ($aborted || $spec['method'] === 'HEAD') ? null : $content,
+            'body'          => ($aborted || $spec['method'] === 'HEAD' || $sink !== '') ? null : $content,
             'url'           => (string)$spec['url'],
             'effective_url' => $info['url'] ?? $state->url,
             'errno'         => $aborted ? 0 : $errno,
-            'error'         => ($errno !== 0 && !$aborted) ? curl_error($ch) : '',
+            'error'         => $error,
             'aborted'       => $aborted,
             'cached'        => false,
             'info'          => $info,
+            'file'          => $file,
+            'size'          => $sink !== '' ? (int)$state->written : null,
+            'exceeded'      => (bool)($state->exceeded ?? false),
         ];
+    }
+
+    /** Файл sink открывается при первом куске тела: 304 и ошибка соединения файла не создают */
+    private static function openSink(\stdClass $state): bool {
+        $dir = dirname($state->sink);
+        if (!is_dir($dir) && !@mkdir($dir, 0777, true) && !is_dir($dir)) {
+            $state->sinkError = "не удалось создать каталог '{$dir}'";
+            return false;
+        }
+
+        $handle = @fopen($state->sink, 'wb');
+        if ($handle === false) {
+            $state->sinkError = "не удалось открыть '{$state->sink}' на запись";
+            return false;
+        }
+
+        $state->handle = $handle;
+        $state->opened = true;
+        return true;
+    }
+
+    /**
+     * Строки CURLOPT_RESOLVE из конфига resolve: хост => IP (на порты 80, 443 и порт адреса
+     * запроса) или готовые строки "хост:порт:IP". IPv6 - в квадратных скобках.
+     */
+    private static function resolveEntries(array $resolve, string $url): array {
+        if (!$resolve) return [];
+
+        $port = parse_url($url, PHP_URL_PORT);
+        $out  = [];
+
+        foreach ($resolve as $host => $ip) {
+            if (is_int($host)) {
+                if (is_string($ip) && $ip !== '') $out[] = $ip;
+                continue;
+            }
+
+            $ip = (string)$ip;
+            if (strpos($ip, ':') !== false && $ip[0] !== '[') $ip = '['.$ip.']';
+
+            foreach (array_unique(array_filter([80, 443, $port])) as $p)
+                $out[] = strtolower((string)$host).':'.$p.':'.$ip;
+        }
+
+        return array_values(array_unique($out));
     }
 
     private static function normalizeRequestHeaders(array $headers): array {
@@ -718,6 +859,8 @@ final class WebClient {
     private function cacheFor(array $spec): ?CacheManager {
         if (!Main::dotGet($this->config, 'cache.use')) return null;
         if ($spec['method'] !== 'GET' && $spec['method'] !== 'HEAD') return null;
+        // Тело в файле: кеш хранит тело строкой, а копию файла держит сам потребитель
+        if (($spec['sink'] ?? '') !== '') return null;
 
         $this->cacheBase = $this->cacheBase ?? CacheManager::make('webclient', [
             'driver' => (string)Main::dotGet($this->config, 'cache.driver'),

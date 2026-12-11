@@ -9,10 +9,12 @@
 Подмешивает трейты:
 - `ST_system\Storage\Mimes\Traits\Minifiable` — даёт метод `minify()`: минифицированная копия файла с кешированием по mtime исходника.
 - `ST_system\Storage\Mimes\Traits\Combinable` — даёт метод `combine()`: объединение нескольких CSS-файлов в один кешированный файл.
+- `ST_system\Storage\Mimes\Traits\Linkable` — разрешение адресов и разбор `url()`/`@import` для `links()`.
 
 ## Публичные методы
 
 - `toHTML(array $config = []): string` — рендерит `<link rel="stylesheet" ...>`. Поддерживает `$config['type']` (по умолчанию `text/css`) и `$config['media']` (атрибут `media`). Адрес локального файла - с версией `?v=<mtime>` (`Mime::href()`): после обновления файла браузер не держит старую копию.
+- `links(string $base = ''): array` — адреса из `url(...)` (картинки, шрифты, `@import url(...)`) в порядке текста, затем из `@import "..."`; комментарии пропускаются. Записи как у `HtmlMime::links()`: `url`, `raw`, `kind` (всегда `asset`), `tag` (`css`), `attr` (`url` или `import`). С `$base` (адрес самого CSS-файла) адреса абсолютные, без неё - как в тексте; `data:` и пустые `url()` пропускаются, повторы убираются.
 - `__minify(string $content, array $config): string` (static, вызывается трейтом `Minifiable`) — минификация CSS без разбора в дерево:
   - строки в кавычках и `url(...)` переносятся в результат как есть (у `url()` без кавычек обрезаются только крайние пробелы); комментарии `/* ... */` удаляются;
   - повторяющиеся пробелы схлопываются, вокруг `{ } ; , > ~` и внутри скобок у краёв — убираются, лишняя `;` перед `}` удаляется;
@@ -31,6 +33,9 @@ echo $file->toHTML(['media' => 'screen']);
 
 // Получить минифицированную версию (кешируется по mtime)
 $min = $file->minify();
+
+// Картинки, шрифты и @import стиля - абсолютными адресами
+$links = $file->links('https://shop.example.sk/css/site.css');
 
 // Склеить несколько CSS-файлов в один
 $bundle = $file->combine(['app.css', 'vendor.css']);

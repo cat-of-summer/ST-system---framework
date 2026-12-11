@@ -18,7 +18,7 @@
 - **Request** — ленивая обёртка над суперглобалами HTTP-запроса: magic-геттеры (`get`/`post`/`headers`/`cookie`/`method`), парсинг route-паттернов (`/users/{id}`), method-override через `_method`, автоматический мёрж JSON-тела в POST, validation-driven фильтрация данных через `Rule`.
 - **Response** — построитель исходящего HTTP-ответа: статус, заголовки, тело (текст/HTML/JSON/файл/поток) и финальная отправка (`send()`); строительные методы (`status`, `header`, `json`, `file`, `stream`, `cookie` и т.д.) доступны через магические `__callStatic`/`__call` и образуют fluent-цепочку (`Response::status(401)->header(...)->send()`).
 - **Route** — регистрация HTTP-маршрутов (URI-паттерны с плейсхолдерами, HTTP-методы, middleware-стек, класс `Request`) с поддержкой вложенных групп по префиксу (`Route::prefix()->middleware()->group()`) и диспетчеризация текущего запроса к подходящему контроллеру (`Route::handleRequest()`), включая обработку ошибок middleware/контроллера в единый `Response`.
-- **WebClient** — единый HTTP-клиент поверх curl_multi: шаблонизированные/батчевые запросы (cartesian product по параметрам), группы конкурентных клиентов (`WebClient::group()`), встроенный HTTP-кеш с ETag-ревалидацией, requeue/retry через события, поддержка multipart-загрузки файлов.
+- **WebClient** — единый HTTP-клиент поверх curl_multi: шаблонизированные/батчевые запросы (cartesian product по параметрам), группы конкурентных клиентов (`WebClient::group()`), встроенный HTTP-кеш с ETag-ревалидацией, requeue/retry через события, поддержка multipart-загрузки файлов, тело ответа в файл с лимитом (`sink`), IP для имени хоста (`resolve`).
 
 ## Как классы связаны между собой
 

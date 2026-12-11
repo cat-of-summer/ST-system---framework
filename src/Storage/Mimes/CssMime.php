@@ -5,11 +5,30 @@ namespace ST_system\Storage\Mimes;
 use ST_system\Storage\Mimes\Mime;
 use ST_system\Storage\Mimes\Traits\Minifiable;
 use ST_system\Storage\Mimes\Traits\Combinable;
+use ST_system\Storage\Mimes\Traits\Linkable;
 
 class CssMime extends Mime {
 
     use Minifiable;
     use Combinable;
+    use Linkable;
+
+    /**
+     * Адреса, на которые ссылается стиль: url(...) (картинки, шрифты) и @import. С базой $base -
+     * абсолютные (относительные разрешаются от адреса самого CSS-файла), без неё - как в тексте.
+     * Комментарии, data: и пустые url() пропускаются, повторы убираются.
+     *
+     * @return list<array{url: string, raw: string, kind: string, tag: string, attr: string}>
+     *         kind всегда asset, tag - css, attr - url или import
+     */
+    public function links(string $base = ''): array {
+        $items = [];
+
+        foreach (self::cssRefs((string)$this->file->getRaw()) as $ref)
+            $items[] = self::linkEntry($ref['raw'], $base, 'asset', 'css', $ref['attr']);
+
+        return self::uniqueLinks($items);
+    }
 
     public function toHTML(array $config = []): string {
         $type = $config['type'] ?? 'text/css';

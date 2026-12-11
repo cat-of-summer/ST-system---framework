@@ -7,6 +7,18 @@ $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 if (preg_match('#^/status/(\d{3})$#', $path, $m))
     http_response_code((int)$m[1]);
 
+// Редирект с телом: в sink после перехода должно остаться только тело /text
+if ($path === '/redirect-text') {
+    header('Location: /text', true, 302);
+    echo 'redirect body';
+    return true;
+}
+
+if ($path === '/empty') {
+    http_response_code(204);
+    return true;
+}
+
 if (substr($path, -5) === '/text') {
     header('Content-Type: text/plain');
     echo 'plain text';
