@@ -9,5 +9,6 @@
 
 - [IntegrationDriverTest.php](IntegrationDriverTest.php.md)
 - [RouterTest.php](RouterTest.php.md)
+- [YclientsTest.php](YclientsTest.php.md)
 
 <!-- DOCGEN:END -->
