@@ -234,6 +234,7 @@ GitHub Release бандлы прикрепляются отдельными фа
 |-------|------------|--------------|
 | `CRM\Bitrix24` | Интеграция Bitrix24 | [src/API/Drivers/CRM/Bitrix24.php.md](src/API/Drivers/CRM/Bitrix24.php.md) |
 | `CRM\RentalCRM` | Интеграция RentalCRM | [src/API/Drivers/CRM/RentalCRM.php.md](src/API/Drivers/CRM/RentalCRM.php.md) |
+| `CRM\Yclients` | Интеграция yclients: филиалы, сотрудники, букформы | [src/API/Drivers/CRM/Yclients.php.md](src/API/Drivers/CRM/Yclients.php.md) |
 
 **AI (`API\Drivers\AI`)**
 
