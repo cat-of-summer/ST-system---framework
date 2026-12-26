@@ -24,6 +24,11 @@ final class Main {
         return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /** Флажок формы, опции или колонки: true, 1, Y, true, on - true, остальное - false. */
+    public static function flag($value): bool {
+        return in_array($value, [true, 1, '1', 'Y', 'y', 'true', 'on'], true);
+    }
+
     public static function pluralIndex(int $n, string $locale = 'ru'): int {
         $n = abs($n);
 

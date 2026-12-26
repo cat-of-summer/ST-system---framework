@@ -35,6 +35,7 @@ final class Route {
     private static $routes = [];
     private static $stack = [];
     private static bool $hide_errors = false;
+    private static bool $middleware_first = false;
 
     private $prefix = '';
     private $middlewares = [];
@@ -52,11 +53,20 @@ final class Route {
     }
 
     /**
-     * Прятать причину ошибки: вместо текста исключения и ошибок полей в ответе остаются статус и его
-     * общее описание. DEBUG_MODE сильнее: с ним ошибка отдаётся целиком.
+     * Прятать причину ошибки: вместо текста исключения в ответе остаются статус и его общее описание.
+     * ValidationException не прячется: ошибки полей адресованы тому, кто прислал запрос. DEBUG_MODE
+     * сильнее: с ним ошибка отдаётся целиком.
      */
     public static function hideErrors(bool $hide = true): void {
         self::$hide_errors = $hide;
+    }
+
+    /**
+     * Сначала middleware, затем схема запроса: без доступа ошибки полей не видны. Middleware получает
+     * базовый Request с данными как есть, проверенный запрос приходит только в контроллер.
+     */
+    public static function middlewareFirst(bool $first = true): void {
+        self::$middleware_first = $first;
     }
 
     public static function handleRequest(?callable $process = null): void {
@@ -137,7 +147,9 @@ final class Route {
                 $request_class = $request_class ?: Request::class;
             }
 
-            $request = $request_class::fetch($query_params);
+            $request = self::$middleware_first
+                ? Request::fetch($query_params)
+                : $request_class::fetch($query_params);
         
             foreach ($route->middlewares as $entry) {
                 if (is_array($entry)) {
@@ -152,6 +164,9 @@ final class Route {
 
                 call_user_func_array($target, array_merge([$request], $args));
             }
+
+            if (self::$middleware_first && $request_class !== Request::class)
+                $request = $request_class::fetch($query_params);
             
         } catch (\Throwable $th) {
             return self::errorResponse($th, 403);
@@ -232,9 +247,11 @@ final class Route {
     }
 
     private static function errorResponse(\Throwable $th, int $fallback): Response {
-        $status = !$th->getCode() ? $fallback : $th->getCode();
+        // Код исключения - статус, только если он похож на него: у PDO, ORM и чужих библиотек коды свои.
+        $code   = $th->getCode();
+        $status = is_int($code) && $code >= 400 && $code <= 599 ? $code : $fallback;
 
-        if (self::$hide_errors && !Config::env('DEBUG_MODE'))
+        if (self::$hide_errors && !Config::env('DEBUG_MODE') && !$th instanceof ValidationException)
             return Response::json(['message' => self::ERRORS[$status] ?? ($status >= 500 ? self::ERRORS[500] : self::ERRORS[400])])->status($status);
 
         $body = ['message' => Config::env('DEBUG_MODE')

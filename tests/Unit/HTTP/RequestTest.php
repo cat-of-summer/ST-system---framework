@@ -48,6 +48,14 @@ final class RequestTest extends TestCase {
         $_POST['_method'] = 'DELETE';
 
         $this->assertSame('DELETE', Request::fetch()->method());
+
+        Request::allowMethodOverride(false);
+
+        try {
+            $this->assertSame('POST', Request::fetch()->method());
+        } finally {
+            Request::allowMethodOverride();
+        }
     }
 
     public function testInputSources(): void {

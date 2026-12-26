@@ -292,4 +292,9 @@ final class MainTest extends TestCase {
 
         $this->assertSame(str_replace('\\', '/', __FILE__), $call([dirname($wrapper)])['file']);
     }
+
+    public function testFlag(): void {
+        foreach ([true, 1, '1', 'Y', 'y', 'true', 'on'] as $value) $this->assertTrue(Main::flag($value));
+        foreach ([false, 0, '0', 'N', '', null, 'no', 2, [], ['Y']] as $value) $this->assertFalse(Main::flag($value));
+    }
 }

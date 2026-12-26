@@ -39,6 +39,16 @@ Main::e('<b>"O\'Reilly"</b>'); // "&lt;b&gt;&quot;O&#039;Reilly&quot;&lt;/b&gt;"
 
 ---
 
+### `Main::flag($value): bool`
+
+Флажок формы, опции или колонки в `bool`: `true`, `1`, `'1'`, `'Y'`, `'y'`, `'true'`, `'on'` - `true`, остальное (в том числе `null` и массив) - `false`.
+
+```php
+$active = Main::flag($_POST['ACTIVE'] ?? null);
+```
+
+---
+
 ### `Main::pluralIndex(int $n, string $locale = 'ru'): int`
 
 Возвращает **индекс** формы множественного числа для `$n` в локали `$locale`. Единственное место, где живёт правило склонения: [Lang.php](Lang.php.md) использует его же, добавляя поверх слой пользовательских правил из `config('plural')`.

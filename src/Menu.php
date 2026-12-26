@@ -11,7 +11,8 @@ class Menu {
 
     public $menu = [];
     private $params = [
-        'render_empty' => false,
+        'render_empty' => false, // false | true - пунктом ITEM | 'list' - пустым вложенным списком | 'skip' - не выводить и разделы с ITEMS => []
+        'default_tags' => true,  // пустые OPEN и CLOSE заменять на <ul> и </ul>
         'render_rules' => []
     ];
 
@@ -45,30 +46,43 @@ class Menu {
                     ? $render_rules[0]
                     : [
                         'OPEN' => self::$DEFAULT['OPEN'],
-                        'ITEM' => fn($FIELDS = [], $PROPERTIES = []) => "<li>{$FIELDS['NAME']}</li>",
+                        'ITEM' => fn($FIELDS = [], $PROPERTIES = []) => '<li>'.Main::e($FIELDS['NAME'] ?? '').'</li>',
                         'CLOSE' => self::$DEFAULT['CLOSE']
                     ]
                 )
             );
 
-        $OPEN = is_callable($render_params['OPEN']) ? $render_params['OPEN']($FIELDS, $PROPERTIES) : $render_params['OPEN'];
-        $CLOSE = is_callable($render_params['CLOSE']) ? $render_params['CLOSE']($FIELDS, $PROPERTIES) : $render_params['CLOSE'];
+        $OPEN = self::part($render_params['OPEN'] ?? null, $FIELDS, $PROPERTIES, $depth);
+        $CLOSE = self::part($render_params['CLOSE'] ?? null, $FIELDS, $PROPERTIES, $depth);
 
-        $html = !empty($OPEN) ? $OPEN : self::$DEFAULT['OPEN'];
+        if ($this->params['default_tags']) {
+            $OPEN = !empty($OPEN) ? $OPEN : self::$DEFAULT['OPEN'];
+            $CLOSE = !empty($CLOSE) ? $CLOSE : self::$DEFAULT['CLOSE'];
+        }
 
-        foreach ($ITEMS as $ITEM)
-            if (isset($ITEM['ITEMS']))
-                $html .= $this->render($render_rules, $ITEM['ITEMS'], $ITEM['FIELDS'], $ITEM['PROPERTIES'], $depth + 1);
-            elseif (
-                (bool)$this->params['render_empty'] ||
-                $ITEM['FIELDS']['TYPE'] != 'SECTION' ||
-                $ITEM['FIELDS']['TYPE'] == 'ITEM'
-            )
-                $html .= is_callable($render_params['ITEM']) ? $render_params['ITEM']($ITEM['FIELDS'], $ITEM['PROPERTIES']) : $render_params['ITEM'];
-        
-        $html .= !empty($CLOSE) ? $CLOSE : self::$DEFAULT['CLOSE'];
+        $empty = $this->params['render_empty'];
+        $html = $OPEN;
 
-        return $html;
+        foreach ($ITEMS as $ITEM) {
+            $fields = $ITEM['FIELDS'] ?? [];
+            $properties = $ITEM['PROPERTIES'] ?? [];
+            $is_section = isset($ITEM['ITEMS']) || ($fields['TYPE'] ?? null) == 'SECTION';
+
+            if ($is_section && empty($ITEM['ITEMS']) && $empty === 'skip')
+                continue;
+
+            if (isset($ITEM['ITEMS']) || ($is_section && $empty === 'list'))
+                $html .= $this->render($render_rules, $ITEM['ITEMS'] ?? [], $fields, $properties, $depth + 1);
+            elseif (!$is_section || $empty)
+                $html .= self::part($render_params['ITEM'] ?? null, $fields, $properties, $depth);
+        }
+
+        return $html.$CLOSE;
+    }
+
+    /** Часть правила: строка или функция от полей, свойств и глубины. */
+    private static function part($part, array $FIELDS, array $PROPERTIES, int $depth): string {
+        return (string)(is_callable($part) ? $part($FIELDS, $PROPERTIES, $depth) : $part);
     }
 
     
@@ -78,7 +92,7 @@ class Menu {
                 if (empty($arguments[0]))
                     $arguments[0] = (array)$this->params['render_rules'];
 
-                return $this->render($arguments[0], $this->menu['ITEMS'], $this->menu['FIELDS'], $this->menu['PROPERTIES'], 0);
+                return $this->render($arguments[0], $this->menu['ITEMS'] ?? [], $this->menu['FIELDS'] ?? [], $this->menu['PROPERTIES'] ?? [], 0);
                 break;
             default:
                 throw new \BadMethodCallException("Метод {$name}() не существует.");

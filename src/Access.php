@@ -621,11 +621,7 @@ final class Access {
             $ptr = @gethostbyaddr($ip);
 
             if ($ptr !== false && $ptr !== $ip) {
-                $hit = false;
-                foreach ($ptrOk as $suffix)
-                    if ($suffix !== '' && stripos($ptr, $suffix) !== false) { $hit = true; break; }
-
-                if ($hit) {
+                if (self::ptrMatches($ptr, $ptrOk)) {
                     $ipNorm = self::normalizeIp($ip);
                     foreach ((array)@dns_get_record($ptr, DNS_A + DNS_AAAA) as $r)
                         if ((isset($r['ip'])   && self::normalizeIp($r['ip'])   === $ipNorm)
@@ -643,6 +639,19 @@ final class Access {
         if ($verified) self::fire('verifiedBot', $ip, $ua);
 
         return $verified;
+    }
+
+    /** PTR - один из доменов или его поддомен: yandex.ru.example.com не подходит под yandex.ru. */
+    private static function ptrMatches(string $ptr, array $domains): bool {
+        $ptr = '.'.strtolower(trim($ptr, '.'));
+
+        foreach ($domains as $domain) {
+            $domain = '.'.strtolower(trim((string)$domain, '.'));
+
+            if ($domain !== '.' && substr($ptr, -strlen($domain)) === $domain) return true;
+        }
+
+        return false;
     }
 
     private static function botSignatures(array $config, string $prefix = ''): array {

@@ -223,6 +223,17 @@ final class AccessTest extends TestCase {
         $this->assertSame(0, Access::banUntil('not-an-ip'));
     }
 
+    public function testBotPtrIsComparedByDomainBoundary(): void {
+        $match = static fn(string $ptr): bool => self::callPrivate(Access::class, 'ptrMatches', $ptr, ['.googlebot.com', 'yandex.ru', '']);
+
+        $this->assertTrue($match('crawl-66-249-66-1.googlebot.com'));
+        $this->assertTrue($match('Spider-1.Yandex.RU.'));
+        $this->assertTrue($match('yandex.ru'));
+        $this->assertFalse($match('yandex.ru.example.com'));
+        $this->assertFalse($match('notyandex.ru'));
+        $this->assertFalse($match('example.com'));
+    }
+
     public function testNormalizeIpExpandsIpv6(): void {
         $this->assertSame('0000:0000:0000:0000:0000:0000:0000:0001', self::callPrivate(Access::class, 'normalizeIp', '::1'));
         $this->assertSame('127.0.0.1', self::callPrivate(Access::class, 'normalizeIp', '127.0.0.1'));

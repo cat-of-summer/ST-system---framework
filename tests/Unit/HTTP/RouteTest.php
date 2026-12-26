@@ -13,6 +13,7 @@ final class RouteTest extends TestCase {
         self::setStatic(Route::class, 'routes', []);
         self::setStatic(Route::class, 'stack', []);
         self::setStatic(Route::class, 'hide_errors', false);
+        self::setStatic(Route::class, 'middleware_first', false);
     }
 
     private static function patterns(): array {
@@ -216,11 +217,12 @@ final class RouteTest extends TestCase {
         $this->assertSame(['message' => 'Нет доступа'], json_decode($denied->getContent(), true));
     }
 
-    public function testHideErrorsLeavesStatusOnly(): void {
+    public function testHideErrorsKeepsFieldErrorsOnly(): void {
         Route::point('api');
         Route::get('invalid', function () { throw new \ST_system\Exceptions\ValidationException(['email.This field is required']); });
         Route::get('teapot', function () { throw new \Exception('секрет', 418); });
         Route::get('broken', function () { throw new \RuntimeException('секрет'); });
+        Route::get('orm', function () { throw new \RuntimeException('секрет', 100); });
         Route::get('own', fn() => ['ok' => false, 'errors' => ['Своё сообщение']]);
 
         $get = static function (string $name): array {
@@ -233,9 +235,10 @@ final class RouteTest extends TestCase {
 
         Route::hideErrors();
 
-        $this->assertSame([422, ['message' => 'Unprocessable Content']], $get('invalid'));
+        $this->assertSame([422, ['message' => 'email.This field is required', 'errors' => ['email' => ['This field is required']]]], $get('invalid'));
         $this->assertSame([418, ['message' => 'Bad Request']], $get('teapot'));
         $this->assertSame([500, ['message' => 'Internal Server Error']], $get('broken'));
+        $this->assertSame([500, ['message' => 'Internal Server Error']], $get('orm'));
         $this->assertSame([200, ['ok' => false, 'errors' => ['Своё сообщение']]], $get('own'));
 
         putenv('DEBUG_MODE=1');
@@ -251,6 +254,36 @@ final class RouteTest extends TestCase {
         $this->assertArrayHasKey('email', $body['errors']);
     }
 
+    public function testMiddlewareFirstChecksAccessBeforeSchema(): void {
+        $seen = null;
+        $deny = false;
+
+        Route::point('api');
+        Route::middleware([[function (Request $request) use (&$seen, &$deny) {
+            $seen = [get_class($request), $request->data('id')];
+            if ($deny) throw new \Exception('Нет доступа', 403);
+        }]]);
+        Route::get('items/{id}', fn(RouteTestRequest $request) => ['id' => $request->data('id')]);
+
+        $get = static function (string $id): array {
+            $response = Route::resolve('/api/items/'.$id, 'GET');
+
+            return [$response->getStatus(), json_decode($response->getContent(), true)];
+        };
+
+        $deny = true;
+        $this->assertSame(422, $get('abc')[0]);
+
+        Route::middlewareFirst();
+
+        $this->assertSame([403, ['message' => 'Нет доступа']], $get('abc'));
+        $this->assertSame([Request::class, 'abc'], $seen);
+
+        $deny = false;
+        $this->assertSame(422, $get('abc')[0]);
+        $this->assertSame([200, ['id' => 7]], $get('7'));
+    }
+
     public function testMiddlewareCanRejectRequest(): void {
         [$status, $body] = $this->dispatch('GET', '/api/admin', '
             Route::point("api");
@@ -260,5 +293,13 @@ final class RouteTest extends TestCase {
 
         $this->assertSame(401, $status);
         $this->assertSame(['message' => 'Нужна роль admin'], $body);
+    }
+}
+
+final class RouteTestRequest extends Request {
+    protected bool $throwable = true;
+
+    protected function __schema(): array {
+        return ['id' => 'integer'];
     }
 }

@@ -30,11 +30,20 @@ use ST_system\Rule;
 class Request {
 
     private static $instance;
+    private static bool $method_override = true;
 
     final public static function fetch(array $query_params = []): self {
         static::$instance = new static($query_params);
 
         return static::$instance;
+    }
+
+    /**
+     * Поле _method в теле подменяет метод запроса (формы HTML умеют только GET и POST). false - method()
+     * отдаёт настоящий метод: нужно там, где по методу решается право доступа.
+     */
+    final public static function allowMethodOverride(bool $allow = true): void {
+        self::$method_override = $allow;
     }
 
     final public static function __callStatic(string $name, array $arguments) {
@@ -137,7 +146,7 @@ class Request {
                 case 'scheme': $this->data['scheme'] = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? "https" : "http"; break;     
                 case 'origin': $this->data['origin'] = "{$this->scheme()}://{$this->host()}"; break;
                 case 'url': $this->data['url'] = "{$this->origin()}{$this->uri()}"; break;
-                case 'method': $this->data['method'] = $this->post('_method') ?: $_SERVER['REQUEST_METHOD']; break;
+                case 'method': $this->data['method'] = (self::$method_override ? $this->post('_method') : null) ?: $_SERVER['REQUEST_METHOD']; break;
                 case 'headers':
                     $this->data['headers'] = [];
                     foreach ($_SERVER as $param_name => $param_value)
