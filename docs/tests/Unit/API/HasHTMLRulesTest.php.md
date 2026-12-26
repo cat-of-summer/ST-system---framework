@@ -1,0 +1,1 @@
+# HasHTMLRulesTest.php
