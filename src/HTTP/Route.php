@@ -19,9 +19,22 @@ use ST_system\Exceptions\ValidationException;
  * @method static void match(string[] $methods, string $uri, callable|array $controller, array $PARAMS = [])
  */
 final class Route {
+    /** Сообщения при hideErrors(). */
+    private const ERRORS = [
+        400 => 'Bad Request',
+        401 => 'Unauthorized',
+        403 => 'Forbidden',
+        404 => 'Not Found',
+        409 => 'Conflict',
+        422 => 'Unprocessable Content',
+        429 => 'Too Many Requests',
+        500 => 'Internal Server Error',
+    ];
+
     private static $API_POINT = '';
     private static $routes = [];
     private static $stack = [];
+    private static bool $hide_errors = false;
 
     private $prefix = '';
     private $middlewares = [];
@@ -36,6 +49,14 @@ final class Route {
             throw new \RuntimeException("Configuration error: API_POINT is not set");
 
         $this->middlewares = $middlewares;
+    }
+
+    /**
+     * Прятать причину ошибки: вместо текста исключения и ошибок полей в ответе остаются статус и его
+     * общее описание. DEBUG_MODE сильнее: с ним ошибка отдаётся целиком.
+     */
+    public static function hideErrors(bool $hide = true): void {
+        self::$hide_errors = $hide;
     }
 
     public static function handleRequest(?callable $process = null): void {
@@ -211,6 +232,11 @@ final class Route {
     }
 
     private static function errorResponse(\Throwable $th, int $fallback): Response {
+        $status = !$th->getCode() ? $fallback : $th->getCode();
+
+        if (self::$hide_errors && !Config::env('DEBUG_MODE'))
+            return Response::json(['message' => self::ERRORS[$status] ?? ($status >= 500 ? self::ERRORS[500] : self::ERRORS[400])])->status($status);
+
         $body = ['message' => Config::env('DEBUG_MODE')
             ? sprintf(
                 "Ошибка: %s\nФайл: %s\nСтрока: %d\n%s",
@@ -225,7 +251,7 @@ final class Route {
         if ($th instanceof ValidationException)
             $body['errors'] = $th->getErrors();
 
-        return Response::json($body)->status(!$th->getCode() ? $fallback : $th->getCode());
+        return Response::json($body)->status($status);
     }
 
     public static function point(string $point): self {

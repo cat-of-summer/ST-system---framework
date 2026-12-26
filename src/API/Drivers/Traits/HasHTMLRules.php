@@ -39,9 +39,17 @@ trait HasHTMLRules {
     final protected static function normalize_url(string $url) {
         $url = trim($url);
 
+        // mailto:, tel:, tg: и другие схемы - уже полный адрес.
+        if (preg_match('~^[a-z][a-z0-9+.-]*:(?!\d+(/|$))~i', $url))
+            return $url;
+
         if (strpos($url, '//') === false && strpos($url, 'http') !== 0) {
             $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-            $host = $_SERVER['HTTP_HOST'];
+            $host = $_SERVER['HTTP_HOST'] ?? '';
+
+            // CLI и cron: адрес сайта неизвестен, достраивать нечем.
+            if ($host === '') return $url;
+
             $url = "{$protocol}://{$host}".str_replace('//', '/', '/'.$url);
         }
 

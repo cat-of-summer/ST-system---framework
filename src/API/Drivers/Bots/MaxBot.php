@@ -126,11 +126,12 @@ final class MaxBot extends IntegrationDriver {
                     if (!isset($params['text']) && empty($params['attachments']))
                         throw new \Exception("Необходимо передать текст сообщения (text) или вложения (attachments)!");
 
-                    if (isset($params['text']) && mb_strlen($params['text']) > 4000)
-                        throw new \Exception("Текст сообщения не должен превышать 4000 символов!");
-
                     if (($params['format'] ?? '') === 'html' && isset($params['text']))
                         $params['text'] = self::normalizeHtml($params['text']);
+
+                    // Предел - для того, что уходит в Max: вёрстка исходного HTML в него не считается.
+                    if (isset($params['text']) && mb_strlen($params['text']) > 4000)
+                        throw new \Exception("Текст сообщения не должен превышать 4000 символов!");
                 },
             ],
 

@@ -12,6 +12,7 @@ final class RouteTest extends TestCase {
         self::setStatic(Route::class, 'API_POINT', '');
         self::setStatic(Route::class, 'routes', []);
         self::setStatic(Route::class, 'stack', []);
+        self::setStatic(Route::class, 'hide_errors', false);
     }
 
     private static function patterns(): array {
@@ -213,6 +214,41 @@ final class RouteTest extends TestCase {
         $denied = Route::resolve('/api/secret', 'GET');
         $this->assertSame(401, $denied->getStatus());
         $this->assertSame(['message' => 'Нет доступа'], json_decode($denied->getContent(), true));
+    }
+
+    public function testHideErrorsLeavesStatusOnly(): void {
+        Route::point('api');
+        Route::get('invalid', function () { throw new \ST_system\Exceptions\ValidationException(['email.This field is required']); });
+        Route::get('teapot', function () { throw new \Exception('секрет', 418); });
+        Route::get('broken', function () { throw new \RuntimeException('секрет'); });
+        Route::get('own', fn() => ['ok' => false, 'errors' => ['Своё сообщение']]);
+
+        $get = static function (string $name): array {
+            $response = Route::resolve('/api/'.$name, 'GET');
+
+            return [$response->getStatus(), json_decode($response->getContent(), true)];
+        };
+
+        $this->assertSame(['This field is required'], $get('invalid')[1]['errors']['email']);
+
+        Route::hideErrors();
+
+        $this->assertSame([422, ['message' => 'Unprocessable Content']], $get('invalid'));
+        $this->assertSame([418, ['message' => 'Bad Request']], $get('teapot'));
+        $this->assertSame([500, ['message' => 'Internal Server Error']], $get('broken'));
+        $this->assertSame([200, ['ok' => false, 'errors' => ['Своё сообщение']]], $get('own'));
+
+        putenv('DEBUG_MODE=1');
+
+        try {
+            [$status, $body] = $get('invalid');
+        } finally {
+            putenv('DEBUG_MODE');
+        }
+
+        $this->assertSame(422, $status);
+        $this->assertStringContainsString('This field is required', $body['message']);
+        $this->assertArrayHasKey('email', $body['errors']);
     }
 
     public function testMiddlewareCanRejectRequest(): void {

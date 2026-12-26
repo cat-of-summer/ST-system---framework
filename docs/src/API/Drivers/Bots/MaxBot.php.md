@@ -25,7 +25,7 @@ $bot = MaxBot::create('BOT_TOKEN');
 - `notify` — `bool`;
 - `attachments`, `link` — произвольные массивы (вложения/ссылка на сообщение);
 
-Валидация в `on_prepare`: должен быть передан `user_id` или `chat_id`; должен быть передан `text` или `attachments`; `text` не длиннее 4000 символов. Если `format === 'html'`, `text` пропускается через `normalizeHtml()` (из `HasHTMLRules`), конвертируясь по правилам `getHtmlRules()`.
+Валидация в `on_prepare`: должен быть передан `user_id` или `chat_id`; должен быть передан `text` или `attachments`; если `format === 'html'`, `text` пропускается через `normalizeHtml()` (из `HasHTMLRules`), конвертируясь по правилам `getHtmlRules()`; итоговый `text` не длиннее 4000 символов.
 
 `user_id`, `chat_id` и `disable_link_preview` на этапе `build_url` переносятся из тела запроса в query-строку URL (а не в JSON-тело) — так того требует API MAX.
 
