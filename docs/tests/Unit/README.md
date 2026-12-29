@@ -7,6 +7,7 @@
 - [Cache](Cache/)
 - [Captcha](Captcha/)
 - [Console](Console/)
+- [DOM](DOM/)
 - [HTTP](HTTP/)
 - [MCP](MCP/)
 - [Schemas](Schemas/)
