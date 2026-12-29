@@ -481,16 +481,22 @@ final class Assets {
             $files[$name] = $source->convert($cfg);
         }
 
+        $extra = $params;
+
         Rule::object([
             'name' => ['string', Rule::default($_SERVER['HTTP_HOST'] ?? '')],
             'short_name' => 'string',
             'theme_color' => 'hex_color|default:#fff',
             'background_color' => 'hex_color|default:#fff',
             'display'          => 'string|default:standalone',
+            'start_url'        => 'string|default:/',
         ])->after(function (&$data) {
             if (empty($data['short_name']))
                 $data['short_name'] = $data['name'];
         })->apply($params);
+
+        // Схема оставляет только свои поля: остальные члены манифеста (scope, id, lang, shortcuts…) идут как есть
+        $params += $extra;
 
         $params['icons'] = [
             ['src' => $files['web-app-manifest-192x192.png']->getRelativePath(), 'sizes' => '192x192', 'type' => 'image/png', 'purpose' => 'maskable'],
