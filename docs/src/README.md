@@ -8,6 +8,7 @@
 - [Captcha](Captcha/)
 - [CensorText](CensorText/)
 - [Console](Console/)
+- [DOM](DOM/)
 - [Exceptions](Exceptions/)
 - [HTTP](HTTP/)
 - [MCP](MCP/)
@@ -60,6 +61,7 @@
 - **Cache/** — драйверы кеширования.
 - **CensorText/** — фильтр нецензурной лексики.
 - **Console/** — CLI-команды.
+- **DOM/** — разбор HTML, выбор узлов по XPath и сборка обратно: парсер HTML5 на PHP 8.4+, `\DOMDocument` на старых версиях.
 - **HTTP/** — запрос/ответ/роутинг/HTTP-клиент.
 - **MCP/** — сервер Model Context Protocol поверх `Route`: инструменты для агентов, вопросы человеку.
 - **Schemas/** — структурированные данные schema.org/Яндекс.
