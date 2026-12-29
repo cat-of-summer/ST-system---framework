@@ -284,6 +284,7 @@ final class View {
         if ($structural) {
             self::$sources  = null;
             self::$excludes = null;
+            foreach ($structural as $k => $v) $structural[$k] = self::anchorPaths($k, $v);
             self::traitSetConfig($structural);
         }
 
@@ -299,6 +300,38 @@ final class View {
         }
 
         self::traitSetConfig($flat);
+    }
+
+    // Карта источников строится при первом обращении к шаблону, когда файла с вызовом setConfig()
+    // в стеке уже нет, поэтому относительные пути привязываются к его каталогу сразу.
+    private static function anchorPaths(string $key, $value) {
+        $anchor = static fn($path) => is_string($path) && $path !== '' && $path[0] !== '/' && $path[0] !== '~'
+            ? Main::preparePath($path)
+            : $path;
+
+        $parts = explode('.', $key);
+
+        if ($parts[0] === 'exclude') {
+            // Без слеша это имя источника, а не путь (см. buildExcludes()).
+            $exclude = static fn($e) => is_string($e) && strpbrk($e, '/~\\') !== false ? $anchor($e) : $e;
+
+            return is_array($value) ? array_map($exclude, $value) : $exclude($value);
+        }
+
+        if ($parts[0] !== 'source') return $value;
+
+        $spec = static function ($spec) use ($anchor) {
+            if (!is_array($spec)) return $anchor($spec);
+            if (isset($spec['path'])) $spec['path'] = $anchor($spec['path']);
+            return $spec;
+        };
+
+        switch (count($parts)) {
+            case 1:  return is_array($value) ? array_map($spec, $value) : $anchor($value);
+            case 2:  return $spec($value);
+            case 3:  return $parts[2] === 'path' ? $anchor($value) : $value;
+            default: return $value;
+        }
     }
 
     public function cache($mode = true): self {

@@ -224,6 +224,59 @@ final class CallerTest extends TestCase {
         }
     }
 
+    /** Формы записи источника: "./" в каждой - каталог файла с setConfig(), а не первого шаблона. */
+    public function viewSourceCalls(): array {
+        return [
+            'array, path'     => ['View::setConfig(["source" => ["rel" => "./views/rel"]]);'],
+            'array, spec'     => ['View::setConfig(["source" => ["rel" => ["path" => "views/rel", "cache" => ["use" => false]]]]);'],
+            'dot key, path'   => ['View::setConfig("source.rel", "./views/rel");'],
+            'dot key, spec'   => ['View::setConfig("source.rel", ["path" => "./views/rel"]);'],
+            'dot key, .path'  => ['View::setConfig("source.rel.path", "./views/rel");'],
+            'key, array'      => ['View::setConfig("source", ["rel" => "../conf/views/rel"]);'],
+            'directory'       => ['View::setConfig("source", "./views");'],
+            'file'            => ['View::setConfig("source.rel", "./views/rel/x.php");', ''],
+        ];
+    }
+
+    /** @dataProvider viewSourceCalls */
+    public function testViewSourceIsRelativeToConfiguringFile(string $call, string $view = '"x"'): void {
+        $dir = $this->tmpDir('viewconf');
+        foreach (['conf/views/rel', 'page/deep'] as $sub) mkdir("{$dir}/{$sub}", 0777, true);
+        file_put_contents("{$dir}/conf/views/rel/x.php", 'relative');
+        file_put_contents("{$dir}/conf/config.php", '<?php use ST_system\View; '.$call);
+        file_put_contents("{$dir}/page/deep/index.php", '<?php return (string)\ST_system\View::rel('.$view.');');
+
+        $this->withViewConfig(function () use ($dir): void {
+            require "{$dir}/conf/config.php";
+            $this->assertSame('relative', require "{$dir}/page/deep/index.php");
+        });
+    }
+
+    public function testViewExcludeIsRelativeToConfiguringFile(): void {
+        $dir = $this->tmpDir('viewexcl');
+        foreach (['conf/views/a', 'conf/views/b', 'conf/views/c', 'page'] as $sub) mkdir("{$dir}/{$sub}", 0777, true);
+        foreach (['a', 'b', 'c'] as $name) file_put_contents("{$dir}/conf/views/{$name}/x.php", $name);
+        // "a" - путь, "b" - имя источника: оно остаётся именем.
+        file_put_contents("{$dir}/conf/config.php", '<?php \ST_system\View::setConfig(["source" => "./views", "exclude" => ["./views/a", "b"]]);');
+        file_put_contents("{$dir}/page/index.php", '<?php return static function ($name) { try { return (string)\ST_system\View::$name("x"); } catch (\BadMethodCallException $e) { return "-"; } };');
+
+        $this->withViewConfig(function () use ($dir): void {
+            require "{$dir}/conf/config.php";
+            $this->assertSame(['-', '-', 'c'], array_map(require "{$dir}/page/index.php", ['a', 'b', 'c']));
+        });
+    }
+
+    private function withViewConfig(callable $body): void {
+        $before = array_map([View::class, 'config'], ['source' => 'source', 'exclude' => 'exclude', 'cache' => 'cache']);
+        View::setConfig(['cache' => ['use' => false]]);
+
+        try {
+            $body();
+        } finally {
+            foreach ($before as $key => $value) View::setConfig($key, $value);
+        }
+    }
+
     // ---- Debug: строка "откуда вызвано" -------------------------------------------------------
 
     /** @dataProvider chainLengths */
