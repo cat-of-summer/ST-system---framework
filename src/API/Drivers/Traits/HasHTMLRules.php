@@ -91,7 +91,8 @@ trait HasHTMLRules {
             if ($node->nodeType === XML_TEXT_NODE) {
                 $text = preg_replace('/\s+/u', ' ', $node->textContent);
                 if (trim($text) !== '')
-                    $html .= $text;
+                    // textContent раскодирован: без экранирования "&lt;" письма станет тегом.
+                    $html .= htmlspecialchars($text, ENT_NOQUOTES | ENT_HTML5, 'UTF-8');
                 
                 continue;
             }

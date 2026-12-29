@@ -25,6 +25,10 @@ $bot = TelegramBot::create('BOT_TOKEN');
 - `setWebhook` — `url`, `show_alert`;
 - `deleteWebhook`, `getWebhookInfo` — без параметров.
 
+`sendMessage`, `sendPhoto`, `sendVideo` и `sendMediaGroup` уходят `POST`-запросом: текст передаётся в теле, а не в адресе.
+
+`chat_id` - целое число; у групп и каналов оно отрицательное. Ошибку Telegram возвращает ответом `{ok: false, error_code, description}`, исключения при этом нет - `ok` проверяет вызывающий код.
+
 Для `sendMessage`/`sendPhoto`/`sendVideo`/`sendMediaGroup` при `parse_mode === 'HTML'` соответствующее текстовое поле (`text`/`caption`) автоматически прогоняется через `normalizeHtml()` из `HasHTMLRules`.
 
 ```php

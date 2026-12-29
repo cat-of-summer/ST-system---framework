@@ -128,6 +128,7 @@ final class TelegramBot extends IntegrationDriver {
                 ]
             ],
             'sendMessage' => [
+                'method' => 'POST',
                 'params' => [
                     'chat_id'      => 'required|int',
                     'text'         => 'required|string',
@@ -137,6 +138,7 @@ final class TelegramBot extends IntegrationDriver {
                 'on_prepare' => fn(&$p) => $html_on_prepare($p, 'text'),
             ],
             'sendPhoto' => [
+                'method' => 'POST',
                 'params' => [
                     'chat_id'      => 'required|int',
                     'photo'        => 'required|url',
@@ -147,6 +149,7 @@ final class TelegramBot extends IntegrationDriver {
                 'on_prepare' => fn(&$p) => $html_on_prepare($p, 'caption'),
             ],
             'sendVideo' => [
+                'method' => 'POST',
                 'params' => [
                     'chat_id'      => 'required|int',
                     'video'        => 'required|url',
@@ -158,6 +161,7 @@ final class TelegramBot extends IntegrationDriver {
                 'on_prepare' => fn(&$p) => $html_on_prepare($p, 'caption'),
             ],
             'sendMediaGroup' => [
+                'method' => 'POST',
                 'params' => [
                     'chat_id' => 'required|int',
                     'media'   => Rule::create(fn(&$v) => is_array($v) && count($v) >= 2 && count($v) <= 10)
