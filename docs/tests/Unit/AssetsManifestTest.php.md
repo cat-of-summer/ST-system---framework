@@ -1,0 +1,1 @@
+# AssetsManifestTest.php

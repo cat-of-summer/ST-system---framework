@@ -16,6 +16,7 @@
 ## Файлы
 
 - [AccessTest.php](AccessTest.php.md)
+- [AssetsManifestTest.php](AssetsManifestTest.php.md)
 - [CallerTest.php](CallerTest.php.md)
 - [CensorTextTest.php](CensorTextTest.php.md)
 - [ConfigInstanceTest.php](ConfigInstanceTest.php.md)
