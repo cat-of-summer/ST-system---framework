@@ -576,6 +576,24 @@ final class ViewTest extends TestCase {
         View::slot();
     }
 
+    public function testTemplateFileIsForgottenWithSources(): void {
+        $sources = View::config('source');
+        $this->assertSame('alt 1', (string)View::template('alt/x', ['v' => 1]));
+
+        $dir = self::$dir.'/other-alt';
+        mkdir($dir);
+        file_put_contents($dir.'/x.php', 'other');
+
+        try {
+            View::setConfig(['source' => ['alt' => $dir] + $sources]);
+            $this->assertSame('other', (string)View::template('alt/x'));
+        } finally {
+            View::setConfig(['source' => $sources]);
+        }
+
+        $this->assertSame('alt 1', (string)View::template('alt/x', ['v' => 1]));
+    }
+
     public function testCapture(): void {
         $this->assertSame('captured', View::capture(function () { echo 'captured'; }));
         $this->assertSame(0, View::deep());

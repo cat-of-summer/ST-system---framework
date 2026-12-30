@@ -75,6 +75,7 @@ final class View {
     private static array  $globals    = [];
     private static ?array $sources    = null;
     private static ?array $excludes   = null;
+    private static array  $files      = [];
     private static array  $boundaries = [];
     private static ?array $compose    = null;
     private static ?array $directives     = null;
@@ -170,8 +171,9 @@ final class View {
             if ($view === '')
                 throw new \RuntimeException(__CLASS__.": empty view path in '{$path}'");
 
-            $file = null;
-            foreach ($source['ext'] as $ext) {
+            // Файл ищется один раз за запрос: память сбрасывается вместе с картой источников.
+            $file = self::$files[$path] ?? null;
+            foreach ($file === null ? $source['ext'] : [] as $ext) {
                 foreach ([
                     "{$source['dir']}/{$view}.{$ext}",
                     "{$source['dir']}/{$view}/index.{$ext}",
@@ -183,6 +185,7 @@ final class View {
             if ($file === null)
                 throw new \RuntimeException(__CLASS__.": view '{$view}' not found in {$source['dir']}");
 
+            self::$files[$path] = $file;
             $name = $key.':'.$view;
         }
 
@@ -284,6 +287,7 @@ final class View {
         if ($structural) {
             self::$sources  = null;
             self::$excludes = null;
+            self::$files    = [];
             foreach ($structural as $k => $v) $structural[$k] = self::anchorPaths($k, $v);
             self::traitSetConfig($structural);
         }
