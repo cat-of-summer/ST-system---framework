@@ -403,12 +403,19 @@ final class Main {
     public static function preparePath(string $path, $base = 0, bool $strict = false): string {
         if (strpos($path, '~') === 0) {
             $path = (Config::env('DOCUMENT_ROOT') ?: Config::env('COMPOSER_ROOT')).'/'.trim($path, '/~');
-        } elseif (strpos($path, '/') !== 0) {
+        } elseif (strpos($path, '/') !== 0 && !preg_match('#^[A-Za-z]:[/\\\\]#', $path)) {
             // Число - каталог места вызова вне фреймворка (caller()), на какой бы глубине стека
             // ни оказался вызов: Loader::registerDir('lib') из файла проекта - его lib/.
             if (is_int($base))
                 $base = dirname(static::caller()['file'] ?? getcwd().'/.');
             $path = rtrim((string)$base, '/').'/'.trim($path, '/');
+        }
+
+        // Буква диска Windows остаётся началом пути: C:/site/config, а не /C:/site/config.
+        $drive = '';
+        if (preg_match('#^[A-Za-z]:(?=[/\\\\])#', $path, $match)) {
+            $drive = $match[0];
+            $path  = str_replace('\\', '/', substr($path, 2));
         }
 
         $path = rtrim($path, '/');
@@ -427,6 +434,6 @@ final class Main {
             $stack[] = $segment;
         }
 
-        return '/'.implode('/', $stack);
+        return $drive.'/'.implode('/', $stack);
     }
 }

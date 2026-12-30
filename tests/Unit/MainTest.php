@@ -242,6 +242,8 @@ final class MainTest extends TestCase {
         $this->assertSame('/a/c', Main::preparePath('/a/./b/../c/'));
         $this->assertSame('/', Main::preparePath('/'));
         $this->assertSame('/a', Main::preparePath('//a//'));
+        $this->assertSame('C:/site/config', Main::preparePath('C:\\site\\.\\lib\\..\\config\\'));
+        $this->assertSame('C:/site/config', Main::preparePath('./config', 'C:/site'));
     }
 
     public function testPreparePathResolvesAgainstBase(): void {

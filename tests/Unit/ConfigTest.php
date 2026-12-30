@@ -194,4 +194,56 @@ final class ConfigTest extends TestCase {
         $this->assertSame(1, Config::config('a.b'));
         $this->assertSame(2, Config::config('c'));
     }
+
+    /**
+     * Относительный путь - от каталога файла, вызвавшего init(), а не от рабочего каталога.
+     *
+     * @dataProvider initPaths
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitResolvesPathsFromCallingFile(string $params, string $value, string $env): void {
+        $root = $this->tmpDir('site');
+        $this->writeFile("{$root}/config/app.php", '<?php return ["name" => "site"];');
+        $this->writeFile("{$root}/config/.env", "ST_INIT=site\n");
+        $this->writeFile("{$root}/theme/config/app.php", '<?php return ["name" => "theme"];');
+        $this->writeFile("{$root}/theme/config/.env", "ST_INIT=theme\n");
+        $this->writeFile("{$root}/theme/env/.env", "ST_INIT=env\n");
+        // Рабочий каталог с тем же config/: взятый из него конфиг виден по значению.
+        $this->writeFile("{$root}/cwd/config/app.php", '<?php return ["name" => "cwd"];');
+        $this->writeFile("{$root}/cwd/config/.env", "ST_INIT=cwd\n");
+        $file = $this->writeFile("{$root}/theme/functions.php", "<?php \\ST_system\\Config::init({$params});");
+
+        $_SERVER['DOCUMENT_ROOT'] = $root;
+        putenv("DOCUMENT_ROOT={$root}");
+        chdir("{$root}/cwd");
+        require $file;
+
+        $this->assertSame($value, Config::config('app.name', Config::config('name', 'none')));
+        $this->assertSame($env, Config::env('ST_INIT', 'none'));
+    }
+
+    public static function initPaths(): array {
+        return [
+            './config'      => ['["config_path" => "./config"]', 'theme', 'theme'],
+            'config'        => ['["config_path" => "config"]', 'theme', 'theme'],
+            '../config'     => ['["config_path" => "../config"]', 'site', 'site'],
+            '~/config'      => ['["config_path" => "~/config"]', 'site', 'site'],
+            'полный'        => ['["config_path" => dirname(__DIR__)."/config"]', 'site', 'site'],
+            'файл'          => ['["config_path" => "./config/app.php"]', 'theme', 'theme'],
+            'dotenv_path'   => ['["config_path" => "config", "dotenv_path" => "./env"]', 'theme', 'env'],
+            'dotenv_path ~' => ['["config_path" => "config", "dotenv_path" => "~/config"]', 'theme', 'site'],
+            'пустой'        => ['["config_path" => "", "dotenv_path" => "env"]', 'none', 'env'],
+        ];
+    }
+
+    /** Полный путь не меняется, в том числе с буквой диска и схемой потока. */
+    public function testFullPathsStayAsGiven(): void {
+        $resolve = \Closure::bind(static function (string $path): string {
+            return Config::resolvePath($path);
+        }, null, Config::class);
+
+        foreach (['', '/srv/site/../config/', 'C:\\site\\config', 'C:/site/config', '\\\\server\\share\\config', 'phar:///srv/app.phar/config'] as $path)
+            $this->assertSame($path, $resolve($path));
+    }
 }

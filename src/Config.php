@@ -259,8 +259,8 @@ final class Config {
         if ($initialized)
             throw new \LogicException('Config::init() может быть вызван только один раз.');
 
-        $configPath = $params['config_path'] ?? '';
-        $dotenvDir = $params['dotenv_path'] ?? (function() use ($configPath) {
+        $configPath = static::resolvePath($params['config_path'] ?? '');
+        $dotenvDir = isset($params['dotenv_path']) ? static::resolvePath($params['dotenv_path']) : (function() use ($configPath) {
             $configDir = is_file($configPath) ? dirname($configPath) : $configPath;
             if ($configDir !== '' && file_exists($configDir . DIRECTORY_SEPARATOR . '.env'))
                 return $configDir;
@@ -277,6 +277,14 @@ final class Config {
 
         static::$configPath = $configPath;
         $initialized = true;
+    }
+
+    /**
+     * Относительный путь - от каталога файла, вызвавшего init(), `~/...` - от корня сайта.
+     * Пустой и полный (`/...`, `C:\...`, `phar://...`) - как есть.
+     */
+    private static function resolvePath(string $path): string {
+        return $path === '' || preg_match('#^([\w+.-]+:)?[/\\\\]#', $path) ? $path : Main::preparePath($path);
     }
 
     private static function loadEnv(string $dir): void {
