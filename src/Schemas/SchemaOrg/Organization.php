@@ -32,8 +32,16 @@ final class Organization extends DefaultSchema
             'area_served'    => 'sometimes|string',
             'contact_points' => [self::arrayOf(ContactPoint::class), 'sometimes'],
             'same_as'        => 'sometimes|array',
-            'opening_hours'       => 'sometimes|array',
+            'opening_hours'  => 'sometimes|array',
             'parent_organization' => [Reference::class, 'sometimes'],
+        ];
+    }
+
+    protected static function getStrictFields(): array
+    {
+        return [
+            'same_as'       => [self::arrayOf('string|url'), 'sometimes'],
+            'opening_hours' => [self::arrayOf('string'), 'sometimes'],
         ];
     }
 

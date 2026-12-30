@@ -4,6 +4,7 @@ namespace ST_system\Schemas;
 
 use ST_system\Rule;
 use ST_system\Main;
+use ST_system\Exceptions\ValidationException;
 
 class DefaultSchema
 {
@@ -57,6 +58,15 @@ class DefaultSchema
         return [];
     }
 
+    /**
+     * Точные правила для structure() и errors() поверх getFields(): где fill() по старой памяти принимает
+     * любую строку или массив, а нужны адрес, дата или список адресов. null - поле не показывать.
+     */
+    protected static function getStrictFields(): array
+    {
+        return [];
+    }
+
     protected static function getPrint(): ?\Closure
     {
         return null;
@@ -92,11 +102,9 @@ class DefaultSchema
         if (isset(self::$scopeCache[$class])) {
             return self::$scopeCache[$class];
         }
-        $root = self::ROOT_NAMESPACE;
-        if (strpos($class, $root . '\\') !== 0) {
-            throw new \LogicException("Schema class {$class} must live under {$root}");
-        }
-        $relative = substr($class, strlen($root) + 1);
+        // Своя схема проекта живёт в своём пространстве имён: оно входит в путь целиком.
+        $root     = self::ROOT_NAMESPACE . '\\';
+        $relative = strpos($class, $root) === 0 ? substr($class, strlen($root)) : $class;
         $segments = explode('\\', $relative);
         array_pop($segments);
         $parts = array_map([Main::class, 'kebabCase'], $segments);
@@ -107,6 +115,167 @@ class DefaultSchema
     {
         $scope = static::scope();
         return $scope === '' ? static::name() : $scope . '.' . static::name();
+    }
+
+    /** Имя типа в разметке: у FaqPage это FAQPage. */
+    public static function schemaType(): string
+    {
+        return substr((string) strrchr('\\' . static::class, '\\'), 1);
+    }
+
+    /**
+     * Готовые схемы раздела: all('SchemaOrg') - типы верхнего уровня schema.org.
+     *
+     * @return array<string, string> имя типа => класс
+     */
+    final public static function all(string $scope): array
+    {
+        $result = [];
+
+        foreach (glob(__DIR__ . '/' . $scope . '/*.php') ?: [] as $file) {
+            $class = self::ROOT_NAMESPACE . '\\' . str_replace('/', '\\', $scope) . '\\' . basename($file, '.php');
+            if (is_subclass_of($class, self::class) && !(new \ReflectionClass($class))->isAbstract()) {
+                $result[$class::schemaType()] = $class;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Поля схемы по тем же правилам, которыми их проверяет fill(): для форм и конструкторов.
+     *
+     * kind - string, url, email, date, number, integer, boolean, enum (values), schema (types - классы вложенных
+     * схем), reference (ссылка @id), list (of - описание элемента), one_of (any - варианты), any (правило в коде).
+     *
+     * @return array<string, array> поле => ['kind' => …, 'required' => bool, …]
+     */
+    final public static function structure(): array
+    {
+        static::ensureInited();
+        $result = [];
+
+        self::withEntityScope(static::path(), static function () use (&$result): void {
+            foreach (static::strictFields() as $name => $spec) {
+                if (!$spec instanceof \Closure) {
+                    $result[$name] = self::describe($spec, static::class);
+                }
+            }
+        });
+
+        return $result;
+    }
+
+    /**
+     * Ошибки значений без заполнения схемы и без исключений; вложенная схема - готовым экземпляром или массивом.
+     *
+     * @param bool $partial проверить только переданные поля: недостающие обязательные - не ошибка
+     * @return array<string, string[]> поле => сообщения
+     */
+    final public static function errors(array $data, bool $partial = false): array
+    {
+        static::ensureInited();
+        $result = [];
+
+        self::withEntityScope(static::path(), static function () use ($data, $partial, &$result): void {
+            foreach (static::strictFields() as $name => $spec) {
+                if ($spec instanceof \Closure || ($partial && !array_key_exists($name, $data))) {
+                    continue;
+                }
+
+                $value  = array_intersect_key($data, [$name => true]);
+                $errors = Rule::object([$name => self::compileField($spec, static::class)])->apply($value);
+
+                if ($errors) {
+                    $result[$name] = array_map(static fn (string $error): string => substr($error, strlen((string) $name) + 1), $errors);
+                }
+            }
+        });
+
+        return $result;
+    }
+
+    private static function strictFields(): array
+    {
+        return array_filter(array_replace(static::getFields(), static::getStrictFields()), static fn ($spec): bool => $spec !== null);
+    }
+
+    /** Спецификация поля словами. */
+    private static function describe($spec, string $ctxClass): array
+    {
+        $field = null;
+        $words = [];
+
+        foreach (is_array($spec) ? $spec : [$spec] as $item) {
+            if (is_object($item) && isset($item->__m)) {
+                $field = $item->__m === self::M_ARRAY_OF
+                    ? ['kind' => 'list', 'of' => self::describeItem($item->spec, $ctxClass)]
+                    : self::describeAny(array_map(static fn (string $any): array => self::describeItem($any, $ctxClass), $item->specs));
+                continue;
+            }
+
+            if (!is_string($item)) {
+                continue;
+            }
+
+            foreach (self::looksLikeClass($item) ? [$item] : explode('|', $item) as $word) {
+                $word = trim($word);
+
+                if ($word !== '' && ($word[0] === '@' || self::looksLikeClass($word))) {
+                    $field = self::describeSchema(self::resolveRef($word, $ctxClass));
+                } elseif ($word !== '') {
+                    $words[] = $word;
+                }
+            }
+        }
+
+        // Ссылка на схему без других правил обязательна: так её понимает fill().
+        $required = in_array('required', $words, true) || ($field !== null && $words === [] && (!is_array($spec) || count($spec) === 1));
+
+        return ($field ?? self::describeWords($words)) + ['required' => $required];
+    }
+
+    private static function describeItem(string $spec, string $ctxClass): array
+    {
+        $class = self::refClass($spec, $ctxClass);
+
+        return $class !== null ? self::describeSchema($class) : self::describeWords(array_map('trim', explode('|', $spec)));
+    }
+
+    private static function describeSchema(string $class): array
+    {
+        return ['kind' => is_a($class, SchemaOrg\Common\Reference::class, true) ? 'reference' : 'schema', 'types' => [$class]];
+    }
+
+    /** Варианты одних только схем - одно поле с выбором типа. */
+    private static function describeAny(array $any): array
+    {
+        $types = array_merge([], ...array_map(static fn (array $item): array => $item['types'] ?? [null], $any));
+
+        return in_array(null, $types, true) ? ['kind' => 'one_of', 'any' => $any] : ['kind' => 'schema', 'types' => $types];
+    }
+
+    private static function describeWords(array $words): array
+    {
+        $kinds = ['url' => 'url', 'email' => 'email', 'date' => 'date', 'date_format' => 'date', 'int' => 'integer', 'integer' => 'integer', 'float' => 'number', 'bool' => 'boolean', 'string' => 'string', 'regex' => 'string'];
+        $found = 'any';
+
+        foreach ($words as $word) {
+            [$name, $params] = array_pad(explode(':', $word, 2), 2, '');
+
+            if ($name === 'in') {
+                return ['kind' => 'enum', 'values' => array_map('trim', explode(',', $params))];
+            }
+            if ($name === 'array') {
+                return ['kind' => 'list', 'of' => ['kind' => 'any']];
+            }
+            // "string|url" - адрес: строка уточняется тем, что стоит рядом.
+            if (isset($kinds[$name]) && in_array($found, ['any', 'string'], true)) {
+                $found = $kinds[$name];
+            }
+        }
+
+        return ['kind' => $found];
     }
 
     private static function ensureInited(): void
@@ -169,89 +338,9 @@ class DefaultSchema
             foreach ($fields as $key => $spec) {
                 if ($spec instanceof \Closure) {
                     $computed[$key] = $spec;
-                    continue;
+                } else {
+                    $ruleSchema[$key] = self::compileField($spec, $ctxClass);
                 }
-
-                if ($spec instanceof Rule) {
-                    $ruleSchema[$key] = $spec;
-                    continue;
-                }
-
-                if (is_string($spec) && strpos($spec, '@') !== false) {
-                    $parts   = explode('|', $spec);
-                    $refPart = null;
-                    $mods    = [];
-                    foreach ($parts as $part) {
-                        if ($refPart === null && strpos($part, '@') === 0) {
-                            $refPart = $part;
-                        } else {
-                            $mods[] = $part;
-                        }
-                    }
-                    if ($refPart !== null) {
-                        $refRule = self::makeEntityRefRule(ltrim($refPart, '@'), $ctxClass);
-                        if (empty($mods)) {
-                            $ruleSchema[$key] = Rule::create([$refRule, 'required']);
-                        } else {
-                            array_unshift($mods, $refRule);
-                            $ruleSchema[$key] = Rule::create($mods);
-                        }
-                        continue;
-                    }
-                }
-
-                if (is_string($spec)) {
-                    if (self::looksLikeClass($spec)) {
-                        $ruleSchema[$key] = Rule::create([self::makeEntityRefRule($spec, $ctxClass), 'required']);
-                    } else {
-                        $ruleSchema[$key] = Rule::create($spec);
-                    }
-                    continue;
-                }
-
-                if (is_object($spec) && isset($spec->__m)) {
-                    if ($spec->__m === self::M_ARRAY_OF) {
-                        $ruleSchema[$key] = Rule::create([self::makeArrayOfRule($spec->spec, $ctxClass), 'required']);
-                        continue;
-                    }
-                    if ($spec->__m === self::M_ONE_OF) {
-                        $ruleSchema[$key] = Rule::create([self::makeOneOfRule($spec->specs, $ctxClass), 'required']);
-                        continue;
-                    }
-                }
-
-                if (is_array($spec)) {
-                    $marker = null;
-                    $mods   = [];
-                    foreach ($spec as $item) {
-                        if (is_object($item) && isset($item->__m)) {
-                            if ($item->__m === self::M_ARRAY_OF) {
-                                $marker = self::makeArrayOfRule($item->spec, $ctxClass);
-                            } elseif ($item->__m === self::M_ONE_OF) {
-                                $marker = self::makeOneOfRule($item->specs, $ctxClass);
-                            }
-                        } elseif ($marker === null && is_string($item) && strpos($item, '@') === 0) {
-                            $marker = self::makeEntityRefRule(ltrim($item, '@'), $ctxClass);
-                        } elseif ($marker === null && is_string($item) && self::looksLikeClass($item)) {
-                            $marker = self::makeEntityRefRule($item, $ctxClass);
-                        } else {
-                            $mods[] = $item;
-                        }
-                    }
-                    if ($marker !== null) {
-                        if (empty($mods)) {
-                            $ruleSchema[$key] = Rule::create([$marker, 'required']);
-                        } else {
-                            array_unshift($mods, $marker);
-                            $ruleSchema[$key] = Rule::create($mods);
-                        }
-                        continue;
-                    }
-                    $ruleSchema[$key] = Rule::create($spec);
-                    continue;
-                }
-
-                throw new \RuntimeException('Schema: unsupported field spec type');
             }
         });
 
@@ -509,7 +598,7 @@ class DefaultSchema
         $ns   = $ctxClass;
         while (($pos = strrpos($ns, '\\')) !== false) {
             $ns = substr($ns, 0, $pos);
-            if ($ns === '' || strpos($ns, $root) !== 0) {
+            if ($ns === '') {
                 break;
             }
             $candidate = $ns . '\\' . $basename;
@@ -529,6 +618,67 @@ class DefaultSchema
         return strpos($s, '\\') !== false && class_exists($s);
     }
 
+    /** Правило одного поля из его спецификации. */
+    private static function compileField($spec, string $ctxClass): Rule
+    {
+        if ($spec instanceof Rule) {
+            return $spec;
+        }
+
+        // "sometimes|@offer" - ссылка среди обычных правил; "string|in:a@b.sk" - не ссылка.
+        if (is_string($spec) && !self::looksLikeClass($spec)) {
+            $parts = explode('|', $spec);
+            $refs  = array_filter($parts, static fn (string $part): bool => strpos($part, '@') === 0);
+
+            if (!$refs) {
+                return Rule::create($spec);
+            }
+
+            $key  = array_key_first($refs);
+            $spec = array_merge([$parts[$key]], array_values(array_diff_key($parts, [$key => true])));
+        }
+
+        $marker = null;
+        $mods   = [];
+
+        foreach (is_array($spec) ? $spec : [$spec] as $item) {
+            if (is_object($item) && isset($item->__m)) {
+                $marker = $item->__m === self::M_ARRAY_OF ? self::makeArrayOfRule($item->spec, $ctxClass) : self::makeOneOfRule($item->specs, $ctxClass);
+            } elseif ($marker === null && is_string($item) && (strpos($item, '@') === 0 || self::looksLikeClass($item))) {
+                $marker = self::makeEntityRefRule(ltrim($item, '@'), $ctxClass);
+            } else {
+                $mods[] = $item;
+            }
+        }
+
+        if ($marker !== null) {
+            return Rule::create(array_merge([$marker], $mods ?: ['required']));
+        }
+
+        if (is_array($spec)) {
+            return Rule::create($spec);
+        }
+
+        throw new \RuntimeException('Schema: unsupported field spec type');
+    }
+
+    /** Класс схемы, на которую ссылается элемент arrayOf(); null - это правило вроде "string|url" или "string". */
+    private static function refClass(string $spec, string $ctxClass): ?string
+    {
+        if ($spec === '' || ($spec[0] !== '@' && strpos($spec, '\\') === false && !preg_match(self::REF_RE, $spec))) {
+            return null;
+        }
+
+        try {
+            return self::resolveRef($spec, $ctxClass);
+        } catch (\RuntimeException $e) {
+            if (Rule::get($spec) !== null) {
+                return null;
+            }
+            throw $e;
+        }
+    }
+
     private static function makeEntityRefRule(string $ref, string $ctxClass): Rule
     {
         $fqcn = self::resolveRef($ref, $ctxClass);
@@ -546,14 +696,9 @@ class DefaultSchema
                 return ['Expected array'];
             }
             try {
-                $isRef = $spec !== '' && (
-                    $spec[0] === '@'
-                    || strpos($spec, '\\') !== false
-                    || (bool)preg_match(self::REF_RE, $spec)
-                );
+                $fqcn = self::refClass($spec, $ctxClass);
 
-                if ($isRef) {
-                    $fqcn   = self::resolveRef($spec, $ctxClass);
+                if ($fqcn !== null) {
                     $result = [];
                     foreach ($v as $i => $item) {
                         try {
@@ -610,7 +755,7 @@ class DefaultSchema
                         return [];
                     }
                     $lastErr = implode('; ', $errs);
-                } catch (\RuntimeException $e) {
+                } catch (\RuntimeException | ValidationException $e) {
                     $lastErr = $e->getMessage();
                 }
             }

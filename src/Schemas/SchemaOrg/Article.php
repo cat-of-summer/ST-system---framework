@@ -5,7 +5,7 @@ namespace ST_system\Schemas\SchemaOrg;
 use ST_system\Schemas\DefaultSchema;
 use ST_system\Schemas\SchemaOrg\Common\Reference;
 
-final class Article extends DefaultSchema
+class Article extends DefaultSchema
 {
     protected static function getFields(): array
     {
@@ -23,12 +23,22 @@ final class Article extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'type'           => null,
+            'image'          => [self::arrayOf('string|url'), 'sometimes'],
+            'date_published' => 'sometimes|date',
+            'date_modified'  => 'sometimes|date',
+        ];
+    }
+
     protected static function getPrint(): \Closure
     {
         return function (DefaultSchema $s): string {
             $data = [
                 '@context'         => 'https://schema.org',
-                '@type'            => $s->field('type') ?? 'Article',
+                '@type'            => $s->field('type') ?? $s::schemaType(),
                 'mainEntityOfPage' => [
                     '@type' => 'WebPage',
                     '@id'   => $s->field('url'),

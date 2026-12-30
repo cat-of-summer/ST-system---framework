@@ -6,6 +6,11 @@ use ST_system\Schemas\DefaultSchema;
 
 final class FaqPage extends DefaultSchema
 {
+    public static function schemaType(): string
+    {
+        return 'FAQPage';
+    }
+
     protected static function getFields(): array
     {
         return [

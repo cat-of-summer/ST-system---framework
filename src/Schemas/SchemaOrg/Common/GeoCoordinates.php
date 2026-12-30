@@ -14,6 +14,14 @@ final class GeoCoordinates extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'latitude'  => 'required|float|between:-90,90',
+            'longitude' => 'required|float|between:-180,180',
+        ];
+    }
+
     protected static function getToArray(): \Closure
     {
         return function (DefaultSchema $s): array {

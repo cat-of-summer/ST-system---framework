@@ -18,6 +18,13 @@ final class ContactPoint extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'available_language' => [self::arrayOf('string'), 'sometimes'],
+        ];
+    }
+
     protected static function getToArray(): \Closure
     {
         return function (DefaultSchema $s): array {

@@ -27,6 +27,13 @@ final class Product extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'image' => [self::arrayOf('string|url'), 'sometimes'],
+        ];
+    }
+
     protected static function getPrint(): \Closure
     {
         return function (DefaultSchema $s): string {

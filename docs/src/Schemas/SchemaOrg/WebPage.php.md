@@ -3,15 +3,15 @@
 <!-- DOCGEN:END -->
 
 `ST_system\Schemas\SchemaOrg\WebPage` — обычная страница сайта
-([schema.org/WebPage](https://schema.org/WebPage)). Подтип задаётся полем `type`: `AboutPage`
-для страниц о компании, `ContactPage` для контактов, `WebPage` для всего остального.
+([schema.org/WebPage](https://schema.org/WebPage)). Для страниц о компании есть
+`AboutPage`, для контактов — `ContactPage`: те же поля, свой `@type`. Другой подтип задаётся полем `type`.
 
 Для страниц-листингов есть отдельная схема — `CollectionPage.php`: у неё внутри `ItemList`.
 
 ## Поля
 
 - **`url`** (обязательное), **`name`** (обязательное) — адрес и заголовок страницы.
-- `type` — `@type`, по умолчанию `WebPage`.
+- `type` — `@type`, по умолчанию — имя класса.
 - `description` — обычно meta description.
 - `in_language` — язык страницы.
 - `is_part_of` — `Common\Reference` на `@id` сайта (`WebSite`).
@@ -22,10 +22,9 @@
 ## Пример использования
 
 ```php
-use ST_system\Schemas\SchemaOrg\WebPage;
+use ST_system\Schemas\SchemaOrg\ContactPage;
 
-echo WebPage::create()->fill([
-    'type'        => 'ContactPage',
+echo ContactPage::create()->fill([
     'url'         => 'https://example.com/contacts/',
     'name'        => 'Контакты',
     'in_language' => 'ru',

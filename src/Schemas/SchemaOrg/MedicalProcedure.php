@@ -25,6 +25,14 @@ final class MedicalProcedure extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'indication'       => [self::arrayOf('string'), 'sometimes'],
+            'contraindication' => [self::arrayOf('string'), 'sometimes'],
+        ];
+    }
+
     protected static function getPrint(): \Closure
     {
         return function (DefaultSchema $s): string {

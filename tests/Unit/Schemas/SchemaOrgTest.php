@@ -3,10 +3,19 @@
 namespace ST_system\Tests\Unit\Schemas;
 
 use ST_system\Schemas\DefaultSchema;
+use ST_system\Schemas\SchemaOrg\AboutPage;
+use ST_system\Schemas\SchemaOrg\Article;
+use ST_system\Schemas\SchemaOrg\BlogPosting;
 use ST_system\Schemas\SchemaOrg\BreadcrumbList;
+use ST_system\Schemas\SchemaOrg\Common\Entity;
+use ST_system\Schemas\SchemaOrg\Common\Reference;
+use ST_system\Schemas\SchemaOrg\CreativeWork;
 use ST_system\Schemas\SchemaOrg\FaqPage;
 use ST_system\Schemas\SchemaOrg\Organization;
+use ST_system\Schemas\SchemaOrg\Person;
 use ST_system\Schemas\SchemaOrg\Product;
+use ST_system\Schemas\SchemaOrg\Product\Offer;
+use ST_system\Schemas\SchemaOrg\Service;
 use ST_system\Tests\TestCase;
 
 final class SchemaOrgTest extends TestCase {
@@ -150,9 +159,82 @@ final class SchemaOrgTest extends TestCase {
         $this->assertSame('{"name":"X !","tags":["a","b"]}', $schema->print());
     }
 
+    public function testStructureFollowsFields(): void {
+        $service = Service::structure();
+
+        $this->assertSame(['kind' => 'string', 'required' => true], $service['service_type']);
+        $this->assertSame(['kind' => 'url', 'required' => false], $service['url']);
+        $this->assertSame(['kind' => 'schema', 'types' => [Service\Offer::class], 'required' => false], $service['offers']);
+        $this->assertSame('number', Service\Offer::structure()['price']['kind']);
+        $this->assertContains('https://schema.org/InStock', Service\Offer::structure()['availability']['values']);
+        $this->assertSame(['kind' => 'list', 'of' => ['kind' => 'schema', 'types' => [FaqPage\Question::class]], 'required' => true], FaqPage::structure()['questions']);
+        $this->assertSame(['kind' => 'list', 'of' => ['kind' => 'url'], 'required' => false], Article::structure()['image']);
+        $this->assertSame('date', Article::structure()['date_published']['kind']);
+        $this->assertSame(['kind' => 'reference', 'types' => [Reference::class], 'required' => false], Article::structure()['author']);
+        $this->assertSame([Person::class, Reference::class], CreativeWork::structure()['author']['types']);
+        $this->assertArrayNotHasKey('type', Article::structure());
+    }
+
+    public function testAllListsTypesByName(): void {
+        $all = DefaultSchema::all('SchemaOrg');
+
+        $this->assertSame(FaqPage::class, $all['FAQPage']);
+        $this->assertSame(BlogPosting::class, $all['BlogPosting']);
+        $this->assertArrayNotHasKey('Entity', DefaultSchema::all('SchemaOrg/Common'));
+
+        foreach ($all + DefaultSchema::all('SchemaOrg/Common') as $class)
+            foreach ($class::structure() as $name => $field) $this->assertArrayHasKey('required', $field, "{$class}: {$name}");
+    }
+
+    public function testErrorsByField(): void {
+        $this->assertSame(['url' => ['Invalid URL']], Service::errors(['url' => 'abc'], true));
+        $this->assertSame(['service_type'], array_keys(Service::errors(['name' => 'a'])));
+        $this->assertSame([], Service::errors(['service_type' => 'a', 'offers' => ['price' => '10.5', 'price_currency' => 'EUR']]));
+        $this->assertSame(['image' => ['1.Invalid URL']], Article::errors(['image' => ['https://a.sk/1.png', 'x']], true));
+        $this->assertSame(['price_currency', 'availability'], array_keys(Service\Offer::errors(['price' => '1', 'price_currency' => 'евро', 'availability' => 'да'])));
+        $this->assertSame(['date_published'], array_keys(Article::errors(['date_published' => 'не дата'], true)));
+    }
+
+    /** Точные правила - только для форм: прежние вызовы fill() проходят как раньше. */
+    public function testStrictRulesDoNotTouchFill(): void {
+        $data = self::jsonLd(Article::create()->fill(['type' => 'TechArticle', 'url' => 'https://a.sk/', 'headline' => 'x', 'image' => ['/a.png'], 'date_published' => 'вчера'])->print());
+
+        $this->assertSame(['TechArticle', ['/a.png'], 'вчера'], [$data['@type'], $data['image'], $data['datePublished']]);
+        $this->assertSame('BlogPosting', self::jsonLd(BlogPosting::create()->fill(['url' => 'https://a.sk/', 'headline' => 'x'])->print())['@type']);
+        $this->assertSame('AboutPage', self::jsonLd(AboutPage::create()->fill(['url' => 'https://a.sk/', 'name' => 'x'])->print())['@type']);
+    }
+
+    public function testEntityPrintsFieldsAsProperties(): void {
+        $data = self::jsonLd(CreativeWork::create()->fill([
+            'id' => 'https://a.sk/#work', 'name' => 'Кейс', 'description' => '', 'image' => ['https://a.sk/1.png'],
+            'date_published' => '2026-12-30', 'author' => ['name' => 'Автор'], 'creator' => ['id' => 'https://a.sk/#owner'],
+        ])->print());
+
+        $this->assertSame([
+            '@context' => 'https://schema.org', '@type' => 'CreativeWork', '@id' => 'https://a.sk/#work', 'name' => 'Кейс', 'image' => ['https://a.sk/1.png'],
+            'datePublished' => '2026-12-30', 'author' => ['@type' => 'Person', 'name' => 'Автор'], 'creator' => ['@id' => 'https://a.sk/#owner'],
+        ], $data);
+    }
+
     public function testNameScopeAndPath(): void {
         $this->assertSame('faq-page', FaqPage::name());
         $this->assertSame('schema-org', FaqPage::scope());
         $this->assertSame('schema-org.faq-page', FaqPage::path());
+    }
+
+    public function testForeignNamespace(): void {
+        $this->assertSame('st-system.tests.unit.schemas.course', Course::path());
+        $this->assertSame(['name', 'provider', 'offers'], array_keys(Course::structure()));
+        $this->assertSame(['name'], array_keys(Course::errors(['provider' => ['name' => 'x']])));
+        $this->assertSame([
+            '@context' => 'https://schema.org', '@type' => 'Course', 'name' => 'Курс', 'provider' => ['@type' => 'Person', 'name' => 'Автор'],
+        ], self::jsonLd(Course::create()->fill(['name' => 'Курс', 'provider' => ['name' => 'Автор']])->print()));
+    }
+}
+
+/** Схема проекта: своё пространство имён, вложенные типы - по полному имени класса. */
+final class Course extends Entity {
+    protected static function getFields(): array {
+        return ['name' => 'required|string', 'provider' => [Person::class, 'sometimes'], 'offers' => [self::arrayOf(Offer::class), 'sometimes']];
     }
 }

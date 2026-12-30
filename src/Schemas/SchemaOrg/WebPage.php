@@ -5,7 +5,7 @@ namespace ST_system\Schemas\SchemaOrg;
 use ST_system\Schemas\DefaultSchema;
 use ST_system\Schemas\SchemaOrg\Common\Reference;
 
-final class WebPage extends DefaultSchema
+class WebPage extends DefaultSchema
 {
     protected static function getFields(): array
     {
@@ -21,12 +21,19 @@ final class WebPage extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'type' => null,
+        ];
+    }
+
     protected static function getPrint(): \Closure
     {
         return function (DefaultSchema $s): string {
             $data = [
                 '@context' => 'https://schema.org',
-                '@type'    => $s->field('type') ?? 'WebPage',
+                '@type'    => $s->field('type') ?? $s::schemaType(),
                 'url'      => $s->field('url'),
                 'name'     => $s->field('name'),
             ];

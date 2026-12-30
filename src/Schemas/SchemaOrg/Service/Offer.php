@@ -17,6 +17,16 @@ final class Offer extends DefaultSchema
         ];
     }
 
+    protected static function getStrictFields(): array
+    {
+        return [
+            'price'          => 'required|float|min:0',
+            'price_currency' => 'required|string|regex:/^[A-Z]{3}$/',
+            'availability'   => 'sometimes|in:https://schema.org/InStock,https://schema.org/OutOfStock,https://schema.org/PreOrder,https://schema.org/BackOrder,https://schema.org/LimitedAvailability,https://schema.org/SoldOut,https://schema.org/Discontinued',
+            'valid_through'  => 'sometimes|date',
+        ];
+    }
+
     protected static function getToArray(): \Closure
     {
         return function (DefaultSchema $s): array {

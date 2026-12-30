@@ -49,7 +49,9 @@ $schema = MyType::create()->fill([
 echo $schema->print(); // строка с <script type="application/ld+json">...</script>
 ```
 
-Класс должен жить под пространством имён `ST_system\Schemas` (константа `ROOT_NAMESPACE`), иначе `scope()` бросит `LogicException`.
+Класс проекта может жить в своём пространстве имён. На схемы фреймворка он ссылается полным именем класса: `@ref` ищет только
+вверх по собственному пространству имён. Типу schema.org, у которого поля и есть свойства, хватает наследования от
+`SchemaOrg\Common\Entity` и `getFields()`.
 
 ## Публичные хуки подкласса
 
@@ -80,7 +82,7 @@ $inline->fill(['name' => 'X']);
 ## Идентичность схемы: `name()`, `scope()`, `path()`
 
 - **`name(): string`** — kebab-case короткое имя класса (без namespace), например `FaqPage` → `faq-page`. Кэшируется в `$nameCache`.
-- **`scope(): string`** — namespace-путь класса относительно `ST_system\Schemas`, переведённый в kebab-case и соединённый точками (например, `ST_system\Schemas\SchemaOrg\Service` → `schema-org`, а `ST_system\Schemas\SchemaOrg\Service\Offer` → `schema-org.service`). Бросает `LogicException`, если класс не находится под `ROOT_NAMESPACE`.
+- **`scope(): string`** — namespace-путь класса относительно `ST_system\Schemas`, переведённый в kebab-case и соединённый точками (например, `ST_system\Schemas\SchemaOrg\Service` → `schema-org`, а `ST_system\Schemas\SchemaOrg\Service\Offer` → `schema-org.service`). У класса вне `ROOT_NAMESPACE` пространство имён входит в путь целиком: `App\Schemas\Course` → `app.schemas`.
 - **`path(): string`** — `scope() . '.' . name()` (или просто `name()`, если `scope()` пуст) — полный «адрес» схемы, используемый как префикс области видимости правил валидации (`Rule::scope`) и как контекст резолюции `@ref`.
 
 ## Ленивая инициализация (`ensureInited`)
@@ -164,6 +166,32 @@ $inline->fill(['name' => 'X']);
 - Иначе — обходит `$this->data` и рекурсивно разворачивает вложенные `DefaultSchema` (`deepExport`): вложенные схемы превращаются в свои `toArray()`, массивы обходятся рекурсивно поэлементно, скаляры возвращаются как есть.
 
 Именно `toArray()` (а не `print()`) обычно вызывают вложенные схемы друг у друга, когда встраивают себя в массив родителя (`$s->field('provider')->toArray()`).
+
+## Структура и проверка без заполнения
+
+Для форм и конструкторов: какие поля есть у схемы и верны ли значения - по тем же правилам, что у `fill()`, и без исключений.
+
+- **`schemaType(): string`** — имя типа в разметке; по умолчанию — имя класса, у `FaqPage` — `FAQPage`.
+- **`all('SchemaOrg'): array`** — готовые схемы раздела: имя типа => класс. Абстрактные и вложенные (из подпапок) не входят.
+- **`structure(): array`** — поля: `имя => ['kind' => …, 'required' => bool, …]`. Вычисляемые поля не входят.
+- **`errors(array $data, bool $partial = false): array`** — `поле => сообщения`, пустой массив — ошибок нет. С `$partial` проверяются только переданные поля: недостающие обязательные — не ошибка.
+
+| `kind` | Что ещё есть | Что это |
+|---|---|---|
+| `string`, `url`, `email`, `date`, `number`, `integer`, `boolean` | | значение |
+| `enum` | `values` | одно из списка |
+| `schema` | `types` — классы | вложенная схема; классов несколько — один на выбор |
+| `reference` | `types` | ссылка `@id` |
+| `list` | `of` — описание элемента | массив |
+| `one_of` | `any` — варианты | `oneOf`, где не все варианты — схемы |
+| `any` | | правило задано кодом |
+
+```php
+Service::structure()['url'];                      // ['kind' => 'url', 'required' => false]
+Service::errors(['url' => 'abc'], true);          // ['url' => ['Invalid URL']]
+```
+
+**`getStrictFields(): array`** (`protected static`) — уточнения к `getFields()` только для `structure()` и `errors()`: `fill()` по-прежнему принимает то, что принимал. Нужны, когда правило `getFields()` слишком общее (`array` вместо списка адресов); `null` убирает поле из структуры.
 
 ## `parent(): ?self`
 
