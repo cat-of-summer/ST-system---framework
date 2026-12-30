@@ -100,6 +100,15 @@ final class GeoIP2 extends GeoDriver {
         return $epoch ? date('Y.m.d', $epoch) : null;
     }
 
+    protected function isValidDb(string $path): bool {
+        return $this->open($path);
+    }
+
+    protected function closeDb(): void {
+        $this->buf        = '';
+        $this->loadedPath = null;
+    }
+
     private function open(string $path): bool {
         if ($this->loadedPath === $path && $this->buf !== '') return true;
 

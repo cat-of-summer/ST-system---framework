@@ -17,12 +17,12 @@
 - Событие `before_curl_init` добавляет заголовок `Authorization`, если `apiAuthHeader()` вернул непустую строку.
 - Метод `lookup` зарегистрирован с `cache_ttl => -1` (кэшируется бессрочно, если включено кэширование).
 
-Подклассы переопределяют защищённые хуки под свой сервис/формат базы: `bootCredentials()`, `apiUrl()`, `apiAuthHeader()`, `normalizeApiResponse()`, `downloadUrl()`, `extract()`, `dbFilename()`, `lookupLocal()`, `dbVersion()`.
+Подклассы переопределяют защищённые хуки под свой сервис/формат базы: `bootCredentials()`, `apiUrl()`, `apiAuthHeader()`, `normalizeApiResponse()`, `downloadUrl()`, `extract()`, `dbFilename()`, `lookupLocal()`, `dbVersion()`, `isValidDb()`, `closeDb()`.
 
 ## Публичные методы
 
 - `getDetails(string $ip): array` — вернуть гео-данные по IP (локальная база или API, в зависимости от `mode`); нормализованный ответ обычно содержит ключи вида `country`, `country_code`, `country_name`, `city`, `lat`, `lon` (набор зависит от конкретного драйвера).
-- `update(): bool` — скачать/обновить локальную базу через `downloadUrl()` + `extract()`, сохранить метаданные версии (`geo_version`, `fetched_at`).
+- `update(): bool` — скачать/обновить локальную базу через `downloadUrl()` + `extract()`, сохранить метаданные версии (`geo_version`, `fetched_at`). База кладётся в `db_path`, а без него — в каталог данных драйвера. Архив распаковывается во временный каталог рядом, рабочий файл заменяется только после проверки `isValidDb()`: неудачная загрузка оставляет прежнюю базу.
 - `version(): ?string` — версия текущей локальной базы (из метаданных файла либо через `dbVersion()`).
 
 ## Пример

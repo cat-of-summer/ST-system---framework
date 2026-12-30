@@ -53,23 +53,44 @@ abstract class GeoDriver extends IntegrationDriver {
         return $this->normalizeApiResponse(is_array($resp) ? $resp : []);
     }
 
+    /**
+     * Скачать базу. Кладётся туда, откуда её читает драйвер: в db_path, а без него - в каталог данных. Архив
+     * распаковывается во временный каталог рядом, рабочий файл заменяется только проверенной базой.
+     */
     public function update(): bool {
         $url = $this->downloadUrl();
         if ($url === null || $url === '') return false;
 
+        $configured = (string)static::config('db_path');
+        $dir        = $configured !== '' ? dirname($configured) : $this->dataDir();
+        $temp       = $dir . '/.update-' . bin2hex(random_bytes(6));
+
         try {
+            if (!is_dir($temp) && !@mkdir($temp, 0775, true)) return false;
+
             $src = File::fetch($url, true)->getRealPath();
             if (!$src || !is_file($src)) return false;
 
-            $target = $this->extract($src, $this->dataDir());
-            if ($target === null || !is_file($target)) return false;
+            $fresh = $this->extract($src, $temp);
+            if ($fresh === null || !is_file($fresh) || !$this->isValidDb($fresh)) return false;
 
+            $version = $this->dbVersion($fresh);
+            $this->closeDb();
+
+            $target = $configured !== '' ? $configured : $dir . '/' . basename($fresh);
+            if (!@rename($fresh, $target)) return false;
+
+            clearstatcache(true, $target);
             $target = realpath($target) ?: $target;
-            File::make($target)->setMeta(['geo_version' => $this->dbVersion($target), 'fetched_at' => time()]);
+            File::make($target)->setMeta(['geo_version' => $version, 'fetched_at' => time()]);
 
             return true;
         } catch (\Throwable $th) {
             return false;
+        } finally {
+            $this->closeDb();
+            foreach (glob($temp . '/*') ?: [] as $file) @unlink($file);
+            @rmdir($temp);
         }
     }
 
@@ -141,4 +162,12 @@ abstract class GeoDriver extends IntegrationDriver {
     protected function dbVersion(string $path): ?string {
         return null;
     }
+
+    /** Скачанный файл - действительно база: битый не заменит рабочую. */
+    protected function isValidDb(string $path): bool {
+        return (int)@filesize($path) > 0;
+    }
+
+    /** Отпустить открытую базу: файл заменяется новым. */
+    protected function closeDb(): void {}
 }

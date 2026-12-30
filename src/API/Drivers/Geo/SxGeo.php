@@ -136,6 +136,17 @@ final class SxGeo extends GeoDriver {
         return $this->open($path) ? date('Y.m.d', $this->info['time']) : null;
     }
 
+    protected function isValidDb(string $path): bool {
+        return $this->open($path) && strlen($this->db) === $this->db_items * $this->block_len
+            && strlen($this->regions_db) === $this->info['region_size'] && strlen($this->cities_db) === $this->info['city_size'];
+    }
+
+    protected function closeDb(): void {
+        if (is_resource($this->fh)) @fclose($this->fh);
+        $this->fh = null;
+        $this->loadedPath = null;
+    }
+
     private function open(string $path): bool {
         if ($this->loadedPath === $path && is_resource($this->fh)) return true;
 
